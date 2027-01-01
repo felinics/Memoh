@@ -11,7 +11,7 @@ export function matchFieldErrors(error: unknown, m: Messages): FieldErrors {
   if (api.code === 'llmrequests.provider_name_conflict') return { name: m.errors_provider_name_taken() }
   const errors: Partial<Record<Field, string>> = {}
   for (const { field, code } of api.fieldViolations) {
-    const model = /(^|\.)(models|model_overrides)\b/.test(field)
+    const model = /(^|\.)(models|model_overrides|extra_model_ids)\b/.test(field)
     switch (`${model ? 'model.' : ''}${field.split('.').at(-1)}:${code}`) {
       case 'display_name:required':
         errors.name = m.provider_nameRequired()
@@ -35,6 +35,9 @@ export function matchFieldErrors(error: unknown, m: Messages): FieldErrors {
         errors.modelId = m.models_modelIdRequired()
         break
       case 'model.id:invalid_format':
+      case 'model.extra_model_ids:invalid_format':
+      case 'model.extra_model_ids:invalid_characters':
+      case 'model.extra_model_ids:max_length':
         errors.modelId = m.models_modelIdInvalid()
         break
       case 'model.display_name:max_length':

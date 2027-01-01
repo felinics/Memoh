@@ -154,9 +154,12 @@ export function CreateModelDialog({
   }
 
   const isEdit = Boolean(displayEditingModel)
-  const offersOff = clientType === 'openai-completions' || clientType === 'openai-responses'
+  // Levels the model already has stay selectable, so saving another field does not drop them.
+  const saved = displayEditingModel?.config.reasoning
+  const offersOff = clientType === 'openai-completions' || clientType === 'openai-responses' || saved?.off === 'accepted'
   const efforts = REASONING_EFFORTS.filter(level => {
     if (clientType === 'anthropic-messages') return false
+    if (saved?.efforts.includes(level)) return true
     if (level === 'auto') return clientType === 'openai-responses'
     if (clientType === 'google-generative-ai') return level !== 'max' && level !== 'xhigh'
     return clientType !== 'openai-completions' || level !== 'max'
@@ -298,6 +301,7 @@ export function CreateModelDialog({
                   id="create-model-model-id"
                   type="text"
                   value={form.modelId}
+                  disabled={isEdit}
                   placeholder={m.models_modelPlaceholder()}
                   invalid={Boolean(shownModelIdError)}
                   onChange={(event) =>

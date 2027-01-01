@@ -41,14 +41,12 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
   const providerModelsQuery = useProviderModelsQuery(providerId ?? '', {
     enabled: Boolean(providerId),
   })
-  // New HTTP providers always start with a layered catalog.
-  const layeredCatalog = !providerId || provider.layeredCatalog === true || providerModelsQuery.data?.layered === true
   const allModelsQuery = useModelsQuery({
     enabled: Boolean(providerId),
   })
 
   async function handleDeleteModel(modelId: string) {
-    if (!modelId || layeredCatalog) return
+    if (!modelId) return
     try {
       await deleteModelMutation.mutateAsync({ id: modelId, providerId })
       toast.success(m.common_deleteSuccess())
@@ -61,7 +59,7 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     providerId && Array.isArray(allModelsQuery.data)
       ? allModelsQuery.data.filter((item) => item.provider_id === providerId)
       : undefined
-  const providerModels = providerModelsQuery.data?.models ?? cachedProviderModels ?? []
+  const providerModels = providerModelsQuery.data ?? cachedProviderModels ?? []
   const providerModelsLoading =
     Boolean(providerId)
     && providerModelsQuery.data === undefined
@@ -78,7 +76,7 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     : ''
 
   const modelProps: ModelListSectionProps = {
-    providerId, layeredCatalog, models: providerId ? providerModels : [],
+    providerId, models: providerId ? providerModels : [],
     deleteModelLoading: deleteModelMutation.isPending,
     remoteDisabled: provider.enable === false || editor.editLoading,
     clientType: provider.client_type,

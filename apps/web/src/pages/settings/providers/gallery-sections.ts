@@ -5,7 +5,6 @@ export interface ProviderRecord {
   readonly name: string
   readonly client_type: string
   readonly enable: boolean
-  readonly layeredCatalog?: boolean
   readonly config: { base_url: string; has_secret?: boolean; no_auth?: boolean }
   readonly source?: ModelSource
 }

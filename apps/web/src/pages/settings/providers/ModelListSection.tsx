@@ -21,7 +21,6 @@ export interface ModelListSectionProps {
   readonly models: readonly ModelRecord[]
   readonly deleteModelLoading: boolean
   readonly remoteDisabled: boolean
-  readonly layeredCatalog: boolean
   readonly clientType: string
   readonly onDelete: (id: string) => void
 }
@@ -32,7 +31,6 @@ export function ModelListSection({
   models,
   deleteModelLoading,
   remoteDisabled,
-  layeredCatalog,
   clientType,
   onDelete,
 }: ModelListSectionProps) {
@@ -75,8 +73,7 @@ export function ModelListSection({
     setModelDialogOpen(true)
   }
 
-  const canEdit = !!providerId && !layeredCatalog
-  const editor = canEdit && (
+  const editor = providerId && (
     <CreateModelDialog
       open={modelDialogOpen}
       onOpenChange={setModelDialogOpen}
@@ -85,7 +82,6 @@ export function ModelListSection({
       editingModel={editingModel}
     />
   )
-
 
   const content = fallback ?? (
     <SettingsSection title={m.models_title()}>
@@ -109,24 +105,19 @@ export function ModelListSection({
               className="max-md:h-10 max-md:flex-1"
             />
 
-            {canEdit && (
-              <Button
-                variant="primary"
-                size="md"
-                className="max-md:h-10 max-md:flex-1"
-                leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
-                onClick={handleOpenCreate}
-              >
-                {m.models_addModel()}
-              </Button>
-            )}
+            <Button
+              variant="primary"
+              size="md"
+              className="max-md:h-10 max-md:flex-1"
+              leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
+              onClick={handleOpenCreate}
+            >
+              {m.models_addModel()}
+            </Button>
           </div>
         )}
       </div>
 
-      {layeredCatalog && (
-        <p className="px-3.5 pb-3 text-sm text-ink-3">{m.models_layeredCatalogHint()}</p>
-      )}
       {models.length > 0 ? (
         filteredModels.length === 0 ? (
           <EmptyState
@@ -143,7 +134,6 @@ export function ModelListSection({
                   key={model.id}
                   model={model}
                   deleteLoading={deleteModelLoading}
-                  readOnly={layeredCatalog}
                   last={index === displayedModels.length - 1}
                   onEdit={handleOpenEdit}
                   onDelete={onDelete}

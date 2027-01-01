@@ -491,7 +491,6 @@
   "models_importSuccess": "Successfully imported {created} models, skipped {skipped}",
   "models_importFailed": "Failed to import models",
   "models_refreshModels": "Refresh models",
-  "models_layeredCatalogHint": "This is a layered catalog. Refresh it to update models. You can't add, edit, or delete models manually.",
   "models_catalogTakeoverRequired": "Catalog unchanged. Review and confirm the switch to a layered catalog before refreshing.",
   "models_catalogNotApplied": "No changes were applied to the model catalog.",
   "models_refreshSuccess": "Model catalog refreshed: {created} added, {updated} updated",

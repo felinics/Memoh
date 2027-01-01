@@ -1,9 +1,10 @@
 import { create, equals } from '@bufbuild/protobuf'
-import { AuthMode, CatalogManagementState, CatalogRefreshStatus, ModelSpecSchema, type LlmProvider, type ModelSpec } from '@memoh/api-sdk'
+import { AuthMode, CatalogAdmissionMode, CatalogRefreshStatus, ModelSpecSchema, type LlmProvider, type ModelSpec } from '@memoh/api-sdk'
 import type { ModelConfig } from '../integrations/model-config'
 import { getMessages } from '@/infra/i18n'
 import { UserFacingError } from '../transport/errors'
 import { providerClient } from '../v2'
+import { deleteModelSettings, saveModelSettings, type ModelValues } from './model-settings'
 
 const protocols = {
   responses: 'openai-responses', chatCompletions: 'openai-completions', messages: 'anthropic-messages',
@@ -24,7 +25,6 @@ export function providerRecord(provider: LlmProvider) {
   if (!config.case || config.case === 'acp') throw new Error('Unsupported provider protocol')
   return {
     id: provider.id, name: provider.displayName, client_type: protocols[config.case], enable: provider.enabled,
-    layeredCatalog: provider.catalogState === CatalogManagementState.LAYERED,
     config: { base_url: config.value.baseUrl, has_secret: provider.hasSecret, no_auth: provider.authMode === AuthMode.NONE },
   }
 }
@@ -61,15 +61,6 @@ export async function getProvider(teamId: string, providerId: string, signal?: A
   const { provider } = await providerClient.getProvider({ providerId }, options(teamId, signal))
   if (!provider) throw new Error('Missing provider')
   return provider
-}
-
-export async function getCatalog(teamId: string, providerId: string, signal?: AbortSignal) {
-  const { catalog } = await providerClient.getModelCatalog({ providerId }, options(teamId, signal))
-  if (catalog.case !== 'http') throw new Error('Unsupported catalog')
-  return {
-    models: catalog.value.catalog?.models ?? [],
-    layered: catalog.value.projection?.managementState === CatalogManagementState.LAYERED,
-  }
 }
 
 function protocolConfig(body: ProviderInput, previous?: LlmProvider) {
@@ -122,7 +113,7 @@ export async function probe(teamId: string, providerId: string, model?: string) 
 }
 
 export async function refreshCatalog(teamId: string, providerId: string) {
-  const { models: before } = await getCatalog(teamId, providerId)
+  const { models: before } = await getProvider(teamId, providerId)
   const { provider, status } = await providerClient.refreshModelCatalog({ providerId }, options(teamId))
   if (status !== CatalogRefreshStatus.APPLIED) return { status }
   if (!provider) throw new Error('Missing refreshed provider')
@@ -140,32 +131,60 @@ export async function refreshCatalog(teamId: string, providerId: string) {
 }
 
 export type ModelInput = { model_id?: string; name?: string; config?: ModelConfig }
+/** Without `input`, removes the model. Without `existingId`, adds one. */
 export async function editCatalog(teamId: string, providerId: string, existingId?: string, input?: ModelInput) {
   if (!providerId) throw new Error('Missing provider')
-  const { models, layered } = await getCatalog(teamId, providerId)
-  if (layered) throw new UserFacingError(getMessages().models_layeredCatalogHint())
-  const old = models.find(model => model.id === existingId)
-  if (existingId && !old) throw new UserFacingError(getMessages().errors_model_not_found())
-  const updated = models.filter(model => model !== old)
-  if (input) {
-    const id = input.model_id?.trim() || existingId
-    if (!id) throw new UserFacingError(getMessages().models_modelIdRequired())
-    if (models.some(model => model !== old && model.id === id)) throw new UserFacingError(getMessages().errors_model_id_taken())
-    const config = input.config
-    const reasoning = config?.reasoning
-    const levels = reasoning?.efforts ?? []
-    const supportedLevels = reasoning?.off === 'accepted' ? ['none', ...levels] : levels
-    // Spreading a decoded message also copies $typeName, bypassing protobuf's nested message initializer.
-    updated.splice(old ? models.indexOf(old) : models.length, 0, create(ModelSpecSchema, {
-      id, displayName: input.name ?? id, serviceTiers: old?.serviceTiers,
-      supportsTools: old && old.supportsTools === undefined && config?.tool_call ? undefined : !!config?.tool_call,
-      supportsVision: config?.modalities?.input?.includes('image') || (old && old.supportsVision === undefined ? undefined : false),
-      contextWindow: config?.context_window ? BigInt(config.context_window) : undefined,
-      maxOutputTokens: config?.max_output_tokens ? BigInt(config.max_output_tokens) : undefined,
-      supportsReasoning: old && old.supportsReasoning === undefined && !!old.effort?.supportedLevels.length === !!reasoning
-        ? undefined : !!reasoning,
-      effort: supportedLevels.length ? { supportedLevels, defaultLevel: reasoning?.default?.effort } : undefined,
-    }))
+  const provider = await getProvider(teamId, providerId)
+  const previous = provider.models.find(model => model.id === existingId)
+  if (existingId && !previous) throw new UserFacingError(getMessages().errors_model_not_found())
+  const id = existingId ?? input?.model_id?.trim()
+  if (!id) throw new UserFacingError(getMessages().models_modelIdRequired())
+  if (!existingId && provider.models.some(model => model.id === id)) throw new UserFacingError(getMessages().errors_model_id_taken())
+  const modelSettings = input
+    ? saveModelSettings(provider.modelSettings, id, previous, changedValues(provider, id, previous, input))
+    : deleteModelSettings(provider.modelSettings, id)
+  return providerClient.updateProvider({
+    providerId, modelSettings, expectedUpdatedAt: provider.updatedAt,
+    ...(!existingId && await rejectsManualModels(teamId, provider)
+      ? { catalogAdmission: { mode: CatalogAdmissionMode.OPEN } } : {}),
+  }, options(teamId))
+}
+
+/** A provider whose own list came back empty ignores manual models until its catalog is open. */
+async function rejectsManualModels(teamId: string, provider: LlmProvider) {
+  if (!provider.hasModelCatalog || provider.models.length) return false
+  const { catalog } = await providerClient.getModelCatalog({ providerId: provider.id }, options(teamId))
+  return catalog.case === 'http' && catalog.value.projection?.admission === CatalogAdmissionMode.EMPTY
+}
+
+/** Compares what the form can show, so opening and saving a model does not freeze its other values. */
+function changedValues(provider: LlmProvider, id: string, previous: ModelSpec | undefined, input: ModelInput) {
+  const before = modelRecord(provider.id, previous ?? create(ModelSpecSchema, { id }))
+  const after = { name: input.name ?? id, config: input.config ?? before.config }
+  const changes: ModelValues = {}
+  if (after.name !== before.name) changes.displayName = input.name
+  if (after.config.context_window !== before.config.context_window) changes.contextWindow = tokens(after.config.context_window)
+  if (after.config.max_output_tokens !== before.config.max_output_tokens) changes.maxOutputTokens = tokens(after.config.max_output_tokens)
+  if (after.config.tool_call !== before.config.tool_call) changes.supportsTools = after.config.tool_call
+  const vision = after.config.modalities.input.includes('image')
+  if (vision !== before.config.modalities.input.includes('image')) changes.supportsVision = vision
+  if (!after.config.reasoning !== !before.config.reasoning) changes.supportsReasoning = !!after.config.reasoning
+  // Anthropic Messages has no effort levels to configure.
+  if (provider.protocolConfig.case !== 'messages') {
+    const levels = effortLevels(after.config)
+    if (levels.toSorted().join() !== effortLevels(before.config).toSorted().join()) {
+      changes.effortLevels = levels.length ? { values: levels } : undefined
+    }
+    const defaultEffort = after.config.reasoning?.default?.effort || undefined
+    if (defaultEffort !== (before.config.reasoning?.default?.effort || undefined)) changes.defaultEffort = defaultEffort
   }
-  return providerClient.updateProvider({ providerId, modelCatalog: { models: updated } }, options(teamId))
+  return changes
+}
+
+function effortLevels({ reasoning }: ModelConfig) {
+  return reasoning ? [...(reasoning.off === 'accepted' ? ['none'] : []), ...reasoning.efforts] : []
+}
+
+function tokens(value?: number) {
+  return value === undefined ? undefined : BigInt(value)
 }

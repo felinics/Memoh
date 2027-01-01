@@ -23,7 +23,6 @@ export interface ModelItemRowProps {
   readonly model: ModelRecord
   readonly deleteLoading: boolean
   readonly remoteDisabled: boolean
-  readonly readOnly: boolean
   readonly last?: boolean
   readonly onEdit: (model: ModelRecord) => void
   readonly onDelete: (id: string) => void
@@ -33,7 +32,6 @@ export function ModelItemRow({
   model,
   deleteLoading,
   remoteDisabled,
-  readOnly,
   last = false,
   onEdit,
   onDelete,
@@ -136,7 +134,6 @@ export function ModelItemRow({
             </IconButton>
 
             <IconButton
-              disabled={readOnly}
               label={m.common_edit()}
               size="sm"
               onClick={() => onEdit(model)}
@@ -154,7 +151,7 @@ export function ModelItemRow({
                 onDelete(model.id)
               }}
               trigger={
-                <IconButton disabled={readOnly} label={m.common_delete()} size="sm">
+                <IconButton label={m.common_delete()} size="sm">
                   <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
                 </IconButton>
               }
@@ -179,7 +176,6 @@ export function ModelItemRow({
               },
               {
                 id: 'edit',
-                disabled: readOnly,
                 label: m.common_edit(),
                 icon: <SettingsIcon size={18} aria-hidden />,
                 onSelect: () => onEdit(model),
@@ -189,14 +185,14 @@ export function ModelItemRow({
                 label: m.common_delete(),
                 icon: <Trash2 size={18} strokeWidth={1.75} aria-hidden />,
                 destructive: true,
-                disabled: readOnly || deleteLoading,
+                disabled: deleteLoading,
                 onSelect: () => setDeleteConfirmOpen(true),
               },
             ]}
           />
 
           <ConfirmDialog
-            open={!readOnly && deleteConfirmOpen}
+            open={deleteConfirmOpen}
             onOpenChange={setDeleteConfirmOpen}
             title={m.models_deleteModelConfirm()}
             description={displayName}

@@ -449,7 +449,6 @@
   "models_importSuccess": "{created}件のモデルをインポートしました。{skipped}件はスキップされました",
   "models_importFailed": "モデルのインポートに失敗しました",
   "models_refreshModels": "モデルを更新",
-  "models_layeredCatalogHint": "このカタログは階層管理されています。モデルは更新操作で取得し、手動での追加、編集、削除はできません。",
   "models_catalogTakeoverRequired": "カタログは更新されていません。階層管理への切り替え内容を確認し、承認してから更新してください。",
   "models_catalogNotApplied": "モデルカタログに変更は適用されませんでした。",
   "models_refreshSuccess": "モデルカタログを更新しました: {created} 件追加、{updated} 件更新",

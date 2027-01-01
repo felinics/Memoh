@@ -2,7 +2,7 @@ import type { LlmProvider } from '@memoh/api-sdk'
 import { providerClient } from '../v2'
 import { useCurrentUserQuery } from '../account/auth.queries'
 import { chatCatalogOptions } from './chatCatalog'
-import { createProvider, editCatalog, getCatalog, modelIdentity, modelRecord, probe, providerRecord, refreshCatalog, updateProvider } from './provider-api'
+import { createProvider, editCatalog, getProvider, modelIdentity, modelRecord, probe, providerRecord, refreshCatalog, updateProvider } from './provider-api'
 import { useQuery } from '@tanstack/react-query'
 import type { ModelInput, ProviderInput, ProviderUpdate } from './provider-api'
 import { hasWorkspaceScope, useCurrentTeamId } from '../transport/client'
@@ -39,8 +39,8 @@ export function useProviderModelsQuery(id: string, options: { enabled?: boolean;
   return useQuery({
     queryKey: providerModelsKey(teamId, id),
     queryFn: async ({ signal }) => {
-      const { models, layered } = await getCatalog(teamId, id, signal)
-      return { models: models.map(model => modelRecord(id, model)), layered }
+      const { models } = await getProvider(teamId, id, signal)
+      return models.map(model => modelRecord(id, model))
     },
     enabled: (options.enabled ?? true) && Boolean(id) && hasWorkspaceScope(teamId),
   })

@@ -449,7 +449,6 @@
   "models_importSuccess": "成功导入 {created} 个模型，跳过 {skipped} 个",
   "models_importFailed": "导入模型失败",
   "models_refreshModels": "刷新模型",
-  "models_layeredCatalogHint": "当前目录采用分层管理。请刷新以更新模型，无法手动添加、编辑或删除模型。",
   "models_catalogTakeoverRequired": "目录未更新。请先查看并确认切换到分层目录，再刷新。",
   "models_catalogNotApplied": "模型目录未作更改",
   "models_refreshSuccess": "模型目录已刷新：新增 {created} 个，更新 {updated} 个",
