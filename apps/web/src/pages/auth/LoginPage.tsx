@@ -14,7 +14,7 @@ import {
   prefersReducedMotion,
   useIsMobileViewport,
 } from '@memohai/ui'
-import { ArrowLeft, Mail } from 'lucide-react'
+import { ArrowLeft, KeyRound, Mail } from 'lucide-react'
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
@@ -91,6 +91,7 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   GOOGLE: 'Google',
   GITHUB: 'GitHub',
   MICROSOFT: 'Microsoft',
+  OIDC: 'SSO',
 }
 
 function GithubGlyph({ className }: { readonly className?: string }) {
@@ -145,6 +146,38 @@ function isMacDesktopHost(): boolean {
 
 function noticeFromReason(reason: string): NoticeKind | null {
   return reason === 'iam.registration_disabled' ? 'closed' : null
+}
+
+function OAuthButton({ provider, name, loading, disabled, onSelect }: {
+  readonly provider: string
+  readonly name?: string
+  readonly loading: boolean
+  readonly disabled: boolean
+  readonly onSelect: (provider: string) => void
+}) {
+  const m = useMessages()
+  return (
+    <Button
+      type="button"
+      variant={provider === 'GOOGLE' ? 'primary' : 'secondary'}
+      disabled={disabled}
+      onClick={() => onSelect(provider)}
+      className={cn('w-full gap-2.5', provider === 'GOOGLE' ? 'login-primary-btn' : 'login-oauth-btn')}
+    >
+      {loading ? (
+        <Spinner size="sm" className="size-[18px] max-md:size-5" />
+      ) : provider === 'GOOGLE' ? (
+        <GoogleColor size={18} className="size-[18px] shrink-0 max-md:size-5" />
+      ) : provider === 'GITHUB' ? (
+        <GithubGlyph className="size-[18px] shrink-0 max-md:size-5" />
+      ) : provider === 'MICROSOFT' ? (
+        <MicrosoftColor size={18} className="size-[18px] shrink-0 max-md:size-5" />
+      ) : provider === 'OIDC' ? (
+        <KeyRound size={18} />
+      ) : null}
+      <span>{m.auth_signInWith({ provider: name ?? PROVIDER_LABELS[provider] ?? provider })}</span>
+    </Button>
+  )
 }
 
 export function LoginPage() {
@@ -1158,37 +1191,15 @@ export function LoginPage() {
                         }
                       />
                     )}
-                    {oauthProviders.map((provider) => {
-                      const isActive = oauthLoadingProvider === provider
-                      return (
-                        <Button
-                          key={provider}
-                          type="button"
-                          variant={provider === 'GOOGLE' ? 'primary' : 'secondary'}
-                          disabled={busy}
-                          onClick={() => handleOAuthLogin(provider)}
-                          className={cn(
-                            'w-full gap-2.5',
-                            provider === 'GOOGLE' ? 'login-primary-btn' : 'login-oauth-btn',
-                          )}
-                        >
-                          {isActive ? (
-                            <Spinner size="sm" className="size-[18px] max-md:size-5" />
-                          ) : provider === 'GOOGLE' ? (
-                            <GoogleColor size={18} className="size-[18px] shrink-0 max-md:size-5" />
-                          ) : provider === 'GITHUB' ? (
-                            <GithubGlyph className="size-[18px] shrink-0 max-md:size-5" />
-                          ) : provider === 'MICROSOFT' ? (
-                            <MicrosoftColor size={18} className="size-[18px] shrink-0 max-md:size-5" />
-                          ) : null}
-                          <span>
-                            {m.auth_signInWith({
-                              provider: authConfigQuery.data?.raw.oauthProviderDisplayNames[provider.toLowerCase()] ?? PROVIDER_LABELS[provider] ?? provider,
-                            })}
-                          </span>
-                        </Button>
-                      )
-                    })}
+                    {oauthProviders.filter(provider => provider !== 'OIDC').map(provider => (
+                      <OAuthButton
+                        key={provider}
+                        provider={provider}
+                        loading={oauthLoadingProvider === provider}
+                        disabled={busy}
+                        onSelect={handleOAuthLogin}
+                      />
+                    ))}
                     {hasIdentifier && (
                       <Button
                         type="button"
@@ -1203,6 +1214,15 @@ export function LoginPage() {
                         <Mail size={18} />
                         {isPasswordLogin ? m.auth_passwordLogin_identifier() : m.auth_unified_continueEmail()}
                       </Button>
+                    )}
+                    {oauthProviders.includes('OIDC') && (
+                      <OAuthButton
+                        provider="OIDC"
+                        name={authConfigQuery.data?.raw.oauthProviderDisplayNames.oidc}
+                        loading={oauthLoadingProvider === 'OIDC'}
+                        disabled={busy}
+                        onSelect={handleOAuthLogin}
+                      />
                     )}
                     {!isBrowserHost && oauthLoadingProvider && (
                       <button type="button" className="login-quiet-btn" onClick={() => setOauthLoadingProvider(null)}>
