@@ -7,6 +7,7 @@
 go = "1.27.5"
 node = "26"
 pnpm = "12.26.0"
+rust = "1.94.1"
 buf = "1.76.0"
 sqlc = "1.31.1"
 golangci-lint = "2.15.0"
@@ -199,6 +200,21 @@ run = [
 description = "Run fast -short -race unit, policy, and offline bootstrap tests (no Docker)"
 run = "go test -short -race ./... ./server/domains/_template ./server/domains/_template/public ./server/domains/_template/internal/..."
 
+[tasks."chat-core:test"]
+description = "Test the native chat core and wire compatibility against the locked dependency graph"
+dir = "packages/chat-core"
+run = "cargo test --locked --all-targets"
+
+[tasks."chat:check"]
+description = "Verify chat behavior in Rust and TypeScript against the same fixtures"
+run = [
+  { task = "chat-core:test" },
+  "bash .mise/lib/init-ui.sh",
+  "pnpm install --frozen-lockfile",
+  "pnpm --dir apps/web run i18n:compile",
+  "pnpm --dir apps/web exec vitest run src/data/chat/chatShared.test.ts",
+]
+
 [tasks."web:check"]
 description = "Verify frontend frozen lockfile, i18n catalogs, typechecks, builds, architecture and bundle gates, and unit tests"
 run = [
@@ -241,6 +257,7 @@ run = [
 description = "Run all fast static, format, lint, contract, schema, web, and CI hygiene gates (no Docker)"
 run = [
   { task = "check:static:backend" },
+  "if [ -d packages/chat-core ]; then mise run chat:check; fi",
   { task = "web:check" },
 ]
 

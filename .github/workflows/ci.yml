@@ -88,6 +88,20 @@ jobs:
       - name: Run GitHub governance script unit tests
         run: node --test .github/scripts/*.test.mjs
 
+      - name: Select chat checks
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node .github/scripts/chat-scope.mjs
+
+      - name: Test chat contracts and shared behavior
+        if: steps.scope.outputs.chat == 'true'
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/chat-core-target
+        run: |
+          mise install rust
+          mise run chat:check
+
       - name: Run fast backend static, format, lint, contract, and CI hygiene gates
         run: mise run check:static:backend
 
