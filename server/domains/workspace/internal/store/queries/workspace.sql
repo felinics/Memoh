@@ -19,6 +19,25 @@ FROM public.ws_workspaces
 WHERE tenant_id = $1 AND id = $2 AND lifecycle <> 'deleted'
 FOR NO KEY UPDATE;
 
+-- name: LockPortalRegistrations :many
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
+FROM public.ws_workspaces
+WHERE tenant_id = sqlc.arg(tenant_id) AND id = ANY(sqlc.arg(ids)::uuid[]) AND lifecycle <> 'deleted'
+ORDER BY id LIMIT 2
+FOR NO KEY UPDATE;
+
+-- Only an unchanged, never-confirmed registration created for this new session can be retired.
+-- name: DeleteUnconfirmedWorkspace :execrows
+UPDATE public.ws_workspaces AS w
+SET lifecycle = 'deleted', access_revision = w.access_revision + 1
+FROM public.ws_workspace_portal_approvals AS a
+WHERE w.tenant_id = sqlc.arg(tenant_id) AND w.id = sqlc.arg(workspace_id)
+  AND w.lifecycle = 'registered' AND w.access_revision = 0
+  AND a.tenant_id = w.tenant_id AND a.reserved_workspace_id = w.id AND a.attempt_id = w.registration_attempt_id
+  AND a.enrollment_id = sqlc.arg(enrollment_id) AND a.native_session_id = sqlc.arg(native_session_id)::uuid
+  AND a.session_mode = 'new_session' AND a.state IN ('CLAIMED_BOUND', 'CONFIRM_EXPIRED')
+  AND a.completed_at IS NULL;
+
 -- Keep page projections covered by both scope indexes. Load enrollment metadata only on recheck.
 -- name: ListWorkspacesFirst :many
 (

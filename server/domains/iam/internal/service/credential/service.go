@@ -2,6 +2,7 @@
 package credential
 
 import (
+	"context"
 	"crypto/sha256"
 	"log/slog"
 	"sync"
@@ -35,39 +36,41 @@ type credentialTouches struct {
 
 // Deps bundles the dependencies required by the credential service.
 type Deps struct {
-	Tx           db.TenantTransactor
-	GlobalTx     db.GlobalTransactor
-	GlobalRead   db.GlobalReader
-	GlobalExec   db.GlobalExec
-	Store        *store.Store
-	NegCache     shared.NegativeCache
-	Sessions     *shared.SessionHelper
-	Security     *shared.SecurityRecorder
-	Policy       *shared.Policy
-	Metrics      *metrics.Recorder
-	CursorSealer *pagination.Sealer
-	Logger       *slog.Logger
-	Clock        shared.Clock
-	Settings     shared.CustomerSettings
+	RevokeUnconfirmed func(context.Context, public.UserID, public.SessionID) error
+	Tx                db.TenantTransactor
+	GlobalTx          db.GlobalTransactor
+	GlobalRead        db.GlobalReader
+	GlobalExec        db.GlobalExec
+	Store             *store.Store
+	NegCache          shared.NegativeCache
+	Sessions          *shared.SessionHelper
+	Security          *shared.SecurityRecorder
+	Policy            *shared.Policy
+	Metrics           *metrics.Recorder
+	CursorSealer      *pagination.Sealer
+	Logger            *slog.Logger
+	Clock             shared.Clock
+	Settings          shared.CustomerSettings
 }
 
 // Service orchestrates Tenant API keys, Personal Access Tokens, and inbound credential/access resolution.
 type Service struct {
-	tx           db.TenantTransactor
-	globalTx     db.GlobalTransactor
-	globalRead   db.GlobalReader
-	globalExec   db.GlobalExec
-	store        *store.Store
-	negCache     shared.NegativeCache
-	sessions     *shared.SessionHelper
-	security     *shared.SecurityRecorder
-	policy       *shared.Policy
-	metrics      *metrics.Recorder
-	cursorSealer *pagination.Sealer
-	logger       *slog.Logger
-	clock        shared.Clock
-	settings     shared.CustomerSettings
-	lastUsed     credentialTouches
+	revokeUnconfirmed func(context.Context, public.UserID, public.SessionID) error
+	tx                db.TenantTransactor
+	globalTx          db.GlobalTransactor
+	globalRead        db.GlobalReader
+	globalExec        db.GlobalExec
+	store             *store.Store
+	negCache          shared.NegativeCache
+	sessions          *shared.SessionHelper
+	security          *shared.SecurityRecorder
+	policy            *shared.Policy
+	metrics           *metrics.Recorder
+	cursorSealer      *pagination.Sealer
+	logger            *slog.Logger
+	clock             shared.Clock
+	settings          shared.CustomerSettings
+	lastUsed          credentialTouches
 }
 
 func (t *credentialTouches) isDue(digest [sha256.Size]byte, now time.Time) bool {
@@ -136,19 +139,20 @@ func (t *credentialTouches) forget(digest []byte) {
 // New constructs a credential Service.
 func New(d Deps) *Service {
 	return &Service{
-		tx:           d.Tx,
-		globalTx:     d.GlobalTx,
-		globalRead:   d.GlobalRead,
-		globalExec:   d.GlobalExec,
-		store:        d.Store,
-		negCache:     d.NegCache,
-		sessions:     d.Sessions,
-		security:     d.Security,
-		policy:       d.Policy,
-		metrics:      d.Metrics,
-		cursorSealer: d.CursorSealer,
-		logger:       d.Logger,
-		clock:        d.Clock,
-		settings:     d.Settings,
+		revokeUnconfirmed: d.RevokeUnconfirmed,
+		tx:                d.Tx,
+		globalTx:          d.GlobalTx,
+		globalRead:        d.GlobalRead,
+		globalExec:        d.GlobalExec,
+		store:             d.Store,
+		negCache:          d.NegCache,
+		sessions:          d.Sessions,
+		security:          d.Security,
+		policy:            d.Policy,
+		metrics:           d.Metrics,
+		cursorSealer:      d.CursorSealer,
+		logger:            d.Logger,
+		clock:             d.Clock,
+		settings:          d.Settings,
 	}
 }

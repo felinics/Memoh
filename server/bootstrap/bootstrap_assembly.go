@@ -471,6 +471,7 @@ func buildCoreDomainModules(
 	var workspaceMod *workspace.Module
 	var sessionMod *agentsession.Module
 	if !cfgs.includeWorkers {
+		deps.SystemReader = infra.systemReader
 		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, liveIAM, publisher, cursorSealer)
 	}
 	if err == nil && workspaceMod != nil {
@@ -500,6 +501,13 @@ func buildCoreDomainModules(
 
 // Both roles need publisher topology, but only a worker registers consumers.
 func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher *events.TxPublisher) error {
+	if !cfgs.includeWorkers && core.iam != nil && core.workspace != nil {
+		core.container.Add(portalReaper{
+			sessions:  core.iam.ReapExpiredPendingConfirmations,
+			approvals: core.workspace.ReapExpiredPortalApprovals,
+			logger:    deps.Logger,
+		})
+	}
 	if cfgs.includeWorkers {
 		// Relay execution notifications without running turns on the shared worker.
 		var wakeupCfg agentsession.WakeupConfig
@@ -538,7 +546,7 @@ func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.Tena
 	return workspace.New(cfgs.workspace, workspace.Dependencies{
 		Role:       cfgs.role,
 		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
-		Pool: deps.Pool, Tenants: tenants, Credentials: credentials,
+		Pool: deps.Pool, SystemReader: deps.SystemReader, Tenants: tenants, Credentials: credentials,
 		CredentialEnvironment: cfgs.iam.CredentialEnvironment, PublicBaseURL: publicBaseURL, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Logger: deps.Logger, Now: deps.Now,
 	})

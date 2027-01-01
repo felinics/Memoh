@@ -96,6 +96,7 @@ func connectCommand(rt *runtime.Runtime) *clikit.Command {
 		Short: "Show native client setup instructions or issue a one-time connection code (private by default)",
 		Long: "Prints the secret-free native installer download and setup command for the target project.\n" +
 			"In an interactive terminal, it also issues a separate one-time connection code.\n" +
+			"Using this code requires an active native session on the target machine and confirmation in its terminal.\n" +
 			"With --json or redirected output, no code is issued. Pipe --for-setup to memoh setup to pass a code directly.",
 		Flags: []clikit.FlagSpec{
 			{Name: flagPowerShell, Type: clikit.FlagBool, Description: "Generate a Windows PowerShell command"},
@@ -131,6 +132,11 @@ func isPipe(w io.Writer) bool {
 }
 
 func parseConnectOptions(inv *clikit.Invocation) (connectOptions, error) {
+	for _, key := range []string{flagScope, flagName, flagWorkdir, runtime.FlagServer} {
+		if ContainsSecretMarker(inv.String(key)) {
+			return connectOptions{}, clikit.Usagef("invalid --%s value", key)
+		}
+	}
 	scope, err := parseOwnerScopeFlag(inv.String(flagScope))
 	if err != nil {
 		return connectOptions{}, err
@@ -203,7 +209,7 @@ func validateConnectName(raw string) (string, error) {
 	if trimmed == "" {
 		return "", nil
 	}
-	if utf8.RuneCountInString(trimmed) > maxConnectName || connectcommand.HasDisallowedControl(trimmed) || connectcommand.ContainsSecretMarker(trimmed) {
+	if utf8.RuneCountInString(trimmed) > maxConnectName || connectcommand.HasDisallowedControl(trimmed) {
 		return "", clikit.Usagef("invalid --name value")
 	}
 	return trimmed, nil
@@ -212,7 +218,7 @@ func validateConnectName(raw string) (string, error) {
 func printConnectGuide(ctx context.Context, inv *clikit.Invocation, serverOrigin, workdir string, scope workspacev1.WorkspaceOwnerScope) error {
 	tenantScope := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
 	normOrigin, ok := connectcommand.NormalizeOrigin(serverOrigin)
-	if !ok {
+	if !ok || ContainsSecretMarker(normOrigin) {
 		return clikit.UsageWithHint("invalid --server value", "use HTTPS or a localhost/loopback HTTP origin")
 	}
 	target, err := resolveClientInstallTarget(ctx)
@@ -276,7 +282,7 @@ func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.C
 		command = resp.GetPowershellCommand()
 	}
 	allowTenant := scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT
-	if !connectcommand.VerifyCanonicalForIntent(clientdist.DefaultPublicBaseURL, resp.GetServerOrigin(), workdir, allowTenant, powerShell, command) {
+	if ContainsSecretMarker(command) || !connectcommand.VerifyCanonicalForIntent(clientdist.DefaultPublicBaseURL, resp.GetServerOrigin(), workdir, allowTenant, powerShell, command) {
 		return clikit.Configf("server returned an invalid install command")
 	}
 	expiresAt := ""
@@ -289,7 +295,7 @@ func printInteractiveConnectResponse(inv *clikit.Invocation, resp *workspacev1.C
 func printInteractiveConnect(w io.Writer, command, token, expiresAt string) error {
 	_, err := fmt.Fprintf(
 		w,
-		"Run this command on the target machine:\n\n%s\n\nWhen prompted, paste this one-time connection code:\n\n%s\n\nAfter registration, sign in on the target machine and approve native session binding to bring the workspace online.\nExpires at: %s\nDo not share the code or paste it into a command.\n",
+		"Run this command on a machine already signed in to this server and team:\n\n%s\n\nWhen prompted, paste this one-time connection code:\n\n%s\n\nConfirm the account and team in the terminal before setup uses the code.\nExpires at: %s\nDo not share the code or paste it into a command.\n",
 		command,
 		token,
 		expiresAt,
@@ -298,7 +304,20 @@ func printInteractiveConnect(w io.Writer, command, token, expiresAt string) erro
 }
 
 func validEnrollmentToken(token string) bool {
-	return strings.HasPrefix(token, "mc_enr_") && !strings.ContainsAny(token, " \r\n\t") && len(token) <= maxEnrollCodeLen
+	payload, ok := strings.CutPrefix(token, "mc_enr_")
+	return ok && payload != "" && len(token) <= maxEnrollCodeLen && !ContainsSecretMarker(payload) &&
+		!connectcommand.HasDisallowedControl(payload) && !strings.Contains(payload, " ")
+}
+
+// ContainsSecretMarker rejects credentials in workspace metadata and terminal output.
+func ContainsSecretMarker(value string) bool {
+	lower := strings.ToLower(value)
+	for _, marker := range []string{"mc_penr_", "mc_enr_", "mc_wk_", "mc_pat_", "mc_tk_", "mc_ng_", "mc_nta_", "mc_ntc_", "mc_ntl_"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseOwnerScopeFlag(raw string) (workspacev1.WorkspaceOwnerScope, error) {

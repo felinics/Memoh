@@ -133,14 +133,17 @@ func TestModuleRegistersConnectProceduresFlagsWorkersGUCsAndExtractsErrors(t *te
 		"RotatePersonalAccessToken": reqRule(public.PermPATManage), "RevokePersonalAccessToken": reqRule(authctx.SelfRead),
 	}
 	nativeSessionRules := map[string]expectedRule{
-		"StartNativeLogin":    pubRule,
-		"InspectNativeLogin":  reqRule(""),
-		"ApproveNativeLogin":  reqRule(""),
-		"DenyNativeLogin":     reqRule(""),
-		"PollNativeLogin":     pubRule,
-		"IssueNativeTicket":   reqRule(public.PermNativeSessionManage),
-		"SwitchNativeTeam":    reqRule(public.PermNativeSessionManage),
-		"RevokeNativeSession": reqRule(public.PermNativeSessionManage),
+		"ClaimWorkspaceEnrollment":      pubRule,
+		"ClaimWorkspaceEnrollmentReuse": reqRule(public.PermNativeSessionManage),
+		"CompleteWorkspaceEnrollment":   reqRule(public.PermNativeSessionManage),
+		"StartNativeLogin":              pubRule,
+		"InspectNativeLogin":            reqRule(""),
+		"ApproveNativeLogin":            reqRule(""),
+		"DenyNativeLogin":               reqRule(""),
+		"PollNativeLogin":               pubRule,
+		"IssueNativeTicket":             reqRule(public.PermNativeSessionManage),
+		"SwitchNativeTeam":              reqRule(public.PermNativeSessionManage),
+		"RevokeNativeSession":           reqRule(public.PermNativeSessionManage),
 	}
 	internalRules := map[string]expectedRule{
 		"ResolveAccess":           reqRule(""),

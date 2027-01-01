@@ -89,7 +89,7 @@ func TestConfirmationWindowsConsoleAdapter(t *testing.T) {
 	}
 	defaultNoPrompt := confirmationPrompt{
 		Body:       "Context line\n",
-		Question:   "Bind this workspace to the current personal session?",
+		Question:   "Reuse this account and team?",
 		DefaultYes: false,
 	}
 
@@ -133,6 +133,9 @@ func TestConfirmationWindowsConsoleAdapter(t *testing.T) {
 		accepted, err = runWindowsConfirmationSession(t.Context(), cioNo, defaultNoPrompt, &needCRLF)
 		if err != nil || accepted {
 			t.Fatalf("default no empty Enter = (%t, %v), want (false, nil)", accepted, err)
+		}
+		if !strings.Contains(cioNo.out.String(), "Reuse this account and team? [y/N]: ") {
+			t.Fatalf("unexpected reuse prompt: %q", cioNo.out.String())
 		}
 	})
 

@@ -3,7 +3,6 @@
 // short-lived ticket issuance, active team switching, explicit link bindings,
 // and fail-closed logout tombstones.
 //
-// Remote IAM communication is injected through the narrow RemoteClient
-// interface so the state machine remains decoupled from transport codegen and
-// fully testable offline.
+// The running service uses an injected RemoteClient. Portal setup performs
+// its one-shot exchange locally without exposing the verifier or grant over IPC.
 package ownerauth

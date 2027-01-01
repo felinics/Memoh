@@ -82,6 +82,9 @@ const (
 	AuditNativeSessionCreated          = "iam.native_session.created"
 	AuditNativeSessionTeamSwitch       = "iam.native_session.team_switch"
 	AuditNativeSessionRevoke           = "iam.native_session.revoke"
+	AuditEnrollmentClaim               = "iam.native_session.enrollment_claim"
+	AuditEnrollmentReuse               = "iam.native_session.enrollment_reuse"
+	AuditEnrollmentComplete            = "iam.native_session.enrollment_complete"
 
 	SecurityActorCustomer    = "customer"
 	SecurityActorAnonymous   = "anonymous"

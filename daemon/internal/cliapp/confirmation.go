@@ -587,7 +587,11 @@ func writeReplacementImpact(b *strings.Builder, s replacementSummary) {
 	if shouldWarnRunningWork(s) {
 		b.WriteString("  - Running work may be interrupted when the old service stops.\n")
 	}
-	b.WriteString("  - This does not revoke any previous workspace binding on the server.\n")
+	if s.Kind == existingKindRegistered {
+		b.WriteString("  - Portal setup waits for your approval before stopping the old service and disconnecting this device from the previous workspace.\n")
+		b.WriteString("  - If you reuse a session, the server atomically revokes its matching active binding and creates the new binding when the claim commits. A new session does not revoke another session's binding.\n")
+	}
+	b.WriteString("  - The previous workspace record is not deleted from the server.\n")
 	if replacementScopeLabel(s.NewScope) == confirmationScopeTeam {
 		b.WriteString("  - Active team members can run commands as your local account. Commands are not sandboxed and can access files outside the selected folder.\n")
 		return
@@ -629,7 +633,8 @@ func containsConfirmationSecret(s string) bool {
 		return true
 	}
 	lower := strings.ToLower(s)
-	return strings.Contains(lower, "mc_pat_") ||
+	return strings.Contains(lower, "mc_penr_") ||
+		strings.Contains(lower, "mc_pat_") ||
 		strings.Contains(lower, "mc_tk_") ||
 		strings.Contains(lower, "mc_ng_") ||
 		strings.Contains(lower, "mc_nta_") ||

@@ -28,6 +28,9 @@ const CAPTCHA_REPLAY_CODES = new Set([
 export function isNonReplayableProcedure(procedure: string): boolean {
   return (
     procedure === CREATE_CONNECT_TOKEN_PROCEDURE
+    || procedure === `/${WorkspacePairingService.typeName}/CreatePortalEnrollment`
+    || procedure === `/${WorkspacePairingService.typeName}/DecidePortalEnrollment`
+    || procedure === `/${WorkspacePairingService.typeName}/CancelPortalEnrollment`
     || procedure.startsWith(`/${ProcessControlService.typeName}/`)
   )
 }

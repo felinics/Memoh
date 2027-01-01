@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/nativesession"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
+	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	"github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
@@ -57,6 +59,39 @@ func newNativeSessionForHarness(
 		FedSettings:      h.fedSettings,
 	})
 	return svc
+}
+
+func TestGlobalNativeResolversSeeExpiredConfirmationPG18(t *testing.T) {
+	t.Parallel()
+	h := newIAMServiceHarness(t, withFakeLimiter())
+	ctx := t.Context()
+	user := h.seedUser()
+	session, grant := h.seedSession(user.ID)
+	rootHash := sha256.Sum256([]byte(grant))
+	ticketHash := sha256.Sum256([]byte(uuid.NewV7().String()))
+	_, err := h.observer.Exec(ctx, `WITH parent AS (
+		UPDATE public.iam_sessions SET session_source='native',link_tenant_id=uuidv7()
+		WHERE id=$1 RETURNING id,user_id,link_tenant_id
+	), pending AS (
+		INSERT INTO public.iam_native_session_pending_confirmations
+			(session_id,user_id,link_tenant_id,enrollment_id,workspace_id,workspace_credential_id,confirm_expires_at)
+		SELECT id,user_id,link_tenant_id,uuidv7(),uuidv7(),uuidv7(),now()-interval '1 second' FROM parent RETURNING *
+	)
+	INSERT INTO public.iam_native_tickets
+		(id,token_sha256,session_id,user_id,tenant_id,audience,context_generation,workspace_credential_id,expires_at)
+	SELECT uuidv7(),$2,session_id,user_id,link_tenant_id,'LINK',1,workspace_credential_id,now()+interval '1 minute' FROM pending`, session.ID, ticketHash[:])
+	okResult(t, err)
+	okResult(t, h.appPool.WithinGlobalRead(ctx, nil, func(c context.Context, r db.GlobalReader) error {
+		_, rootErr := h.store.ResolveNativeRootGrant(c, r, rootHash[:])
+		_, ticketErr := h.store.ResolveNativeTicketByHash(c, r, ticketHash[:])
+		for name, resolveErr := range map[string]error{"root": rootErr, "ticket": ticketErr} {
+			expired, ok := errors.AsType[*store.ExpiredConfirmationError](resolveErr)
+			if !ok || expired.SessionID.UUID() != session.ID || expired.UserID != user.ID {
+				t.Errorf("%s missed the pending confirmation: %v", name, resolveErr)
+			}
+		}
+		return nil
+	}))
 }
 
 func TestNativeSessionLifecycleIsolationTicketsTeamSwitchAndRevocationHooksPG18(t *testing.T) {

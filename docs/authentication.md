@@ -1,6 +1,6 @@
 # Authentication and access control
 
-Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). RFC 8628 device authorization powers `memoh`, and a host composition can inject Email OTP through `server/domains/iam/spi.OutboundMailer`.
+Standalone `memoh-oss` targets individuals and small self-hosted teams. It works without an SMTP server or external identity provider because Argon2id local passwords and first-run web setup are on by default. It also supports WebAuthn passkeys, TOTP MFA, Google, GitHub, and Apple OAuth, and generic customer OIDC (Keycloak, Authelia, Pocket ID, Zitadel). A host composition can inject Email OTP through `server/domains/iam/spi.OutboundMailer`.
 
 For passwordless or SSO-only deployments, set `iam.local_password.enabled: false` and enable generic customer OIDC (`iam.oauth.oidc`), social OAuth, or a host-injected `OutboundMailer`. Startup validation requires at least one primary sign-in method (`local_password`, `email_otp`, or a customer OAuth or OIDC provider). Passkey-only configurations fail startup because a new deployment cannot register its first user with passkeys alone.
 
@@ -365,8 +365,23 @@ Custom clients without a local browser callback can use the same flow as `memoh 
 
 ## CLI sign-in with memoh
 
+### Workspace approval
+
+For first access, [approve a workspace in the portal](self-hosting.md#approve-a-workspace-in-the-portal). `memoh setup` signs you in or reuses your matching native session and binds the workspace. It does not open a second authorization page. Approval grants a personal session, not a workspace-only credential.
+
+Use an interactive terminal, including a controlling PTY over SSH or Linux `--foreground` mode. Check the device, directory, team, sharing scope and session permissions on the original page. Compare its read-only fingerprint with the terminal. This visual check cannot authenticate the hardware. Deny any mismatch and start again.
+
+Only the initiating browser session can approve, even for shared workspaces. Another administrator cannot approve for you. The server never substitutes a default team. Until confirmation, a new session can only connect the exact workspace, confirm or revoke itself. After five minutes without confirmation, the server revokes only the new session and its binding, never a reused session.
+
+During replacement, your previous service keeps running until approval. If interrupted, follow the [recovery instructions](self-hosting.md#recover-an-interrupted-setup) rather than repeating the claim.
+
+### Standalone native sign-in
+
+Use `memoh config login` when you want a native CLI session without enrolling a workspace. Follow the verification URL and short code in your terminal. Review the account and team on `/device` before approving. This independent flow uses device authorization with PKCE. It is not a step in workspace setup.
+
+### Personal access tokens and profiles
+
 Use `memoh` in your own terminal to manage accounts and teams on the public `:18080` API.
-Use the installed native `memoh` client for [persistent machine pairing](self-hosting.md#save-a-machine-pairing). Keep your existing profiles and `MEMOH_*` settings.
 The CLI still writes `$XDG_CONFIG_HOME/memoh/config.json` atomically with mode `0600`.
 If you omit `XDG_CONFIG_HOME`, it uses `~/.config/memoh/config.json`. The default profile name is `default`.
 

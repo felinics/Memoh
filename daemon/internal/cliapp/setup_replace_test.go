@@ -173,7 +173,7 @@ func (f *replaceFixture) ensureOpenLocal() *installation {
 
 func (f *replaceFixture) runSetup(ctx context.Context, p pairing, stdin *os.File, out, diag io.Writer) error {
 	local := f.ensureOpenLocal()
-	active, _, err := local.setupMachineReopen(ctx, p, stdin, out, diag)
+	active, _, err := local.setupMachineReopen(ctx, withTestSession(p), stdin, out, diag)
 	if active != nil && active != local {
 		f.t.Cleanup(active.close)
 		f.local = active
@@ -581,7 +581,7 @@ func TestSetupReplacementReleasesLockGAndFreezesSameOriginWorkspaceBinding(t *te
 		workdir:   f.project,
 	}
 	var out, diag bytes.Buffer
-	active, outcome, err := f.local.setupMachineReopen(t.Context(), p, credentialPipe(t, enrollmentToken(t)+"\n"), &out, &diag)
+	active, outcome, err := f.local.setupMachineReopen(t.Context(), withTestSession(p), credentialPipe(t, enrollmentToken(t)+"\n"), &out, &diag)
 	if active != nil && active != f.local {
 		t.Cleanup(active.close)
 		f.local = active
@@ -1257,7 +1257,7 @@ func resumeUnloadedReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	active, outcome, err := f.local.setupMachineReopen(t.Context(), p, os.Stdin, io.Discard, io.Discard)
+	active, outcome, err := f.local.setupMachineReopen(t.Context(), withTestSession(p), os.Stdin, io.Discard, io.Discard)
 	if active != nil {
 		defer active.close()
 	}

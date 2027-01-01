@@ -29,18 +29,25 @@ type ReleaseResolver func(ctx context.Context) (clientdist.InstallTarget, error)
 // Dependencies configures enrollment issuance, lookup, and redemption.
 type Dependencies struct {
 	*shared.Base
-	Tenants               spi.TenantReader
-	Environment           string
-	Limiter               redis.RateLimiter
-	GlobalRead            db.GlobalReadRunner
-	PublicBaseURL         string
-	ClientDownloadBaseURL string
-	ReleaseResolver       ReleaseResolver
+	SystemReader                   db.SystemReadRunner
+	PortalApprovalRolloutMode      string
+	PortalApprovalMinClientVersion string
+	Tenants                        spi.TenantReader
+	Environment                    string
+	Limiter                        redis.RateLimiter
+	GlobalRead                     db.GlobalReadRunner
+	PublicBaseURL                  string
+	ClientDownloadBaseURL          string
+	ReleaseResolver                ReleaseResolver
 }
 
 // Service issues and redeems single-use workspace enrollment tokens.
 type Service struct {
 	*shared.Base
+	systemReader          db.SystemReadRunner
+	portalMode            string
+	portalMinVersion      string
+	sessions              spi.EnrollmentSessionVerifier
 	tenants               spi.TenantReader
 	environment           string
 	limiter               redis.RateLimiter
@@ -58,6 +65,9 @@ type Service struct {
 // New creates the enrollment service. Only business hosts expose redemption.
 func New(deps Dependencies) *Service {
 	svc := &Service{
+		systemReader:          deps.SystemReader,
+		portalMode:            deps.PortalApprovalRolloutMode,
+		portalMinVersion:      strings.TrimSpace(deps.PortalApprovalMinClientVersion),
 		Base:                  deps.Base,
 		tenants:               deps.Tenants,
 		environment:           deps.Environment,

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { WorkspacePairingService, scrubErrorEvent } from '@memoh/api-sdk'
+import { isNonReplayableProcedure } from '../v2'
+import { WEB_PATH_REDACTORS, containsWorkspaceSecretMarker } from '@/infra/sentry'
 import {
   buildPrivateSetupCommand,
   isEnrollmentCode,
@@ -6,7 +9,7 @@ import {
 } from './connectCommand'
 
 const VALID_SHA = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-const VALID_TOKEN = 'mc_enr_dev_0123456789ABCDEFGHIJKL'
+const VALID_TOKEN = 'mc_penr_dev_0123456789ABCDEFGHIJKL'
 
 function quotePosix(value: string): string {
   return `'${value.replaceAll('\'', '\'\\\'\'')}'`
@@ -72,7 +75,7 @@ describe('verifyInstallCommand & buildPrivateSetupCommand', () => {
 
     const piped = buildPrivateSetupCommand(verified!, VALID_TOKEN)
     expect(piped).not.toBeNull()
-    expect(piped).toContain('case "$(LC_ALL=C \\type printf 2>/dev/null)" in *builtin*) \\printf \'%s\\n\' \'mc_enr_dev_0123456789ABCDEFGHIJKL\' | sh "$d/install.sh" --server ')
+    expect(piped).toContain('case "$(LC_ALL=C \\type printf 2>/dev/null)" in *builtin*) \\printf \'%s\\n\' \'mc_penr_dev_0123456789ABCDEFGHIJKL\' | sh "$d/install.sh" --server ')
     expect(piped).toContain('--workdir \'/Users/alice/it\'\\\'\'s a project/\u5de5\u4f5c\u533a\' --scope tenant')
     expect(piped?.endsWith('esac)')).toBe(true)
   })
@@ -145,15 +148,27 @@ describe('verifyInstallCommand & buildPrivateSetupCommand', () => {
 
   it('validates strict enrollment token wire shape and rejects non-enrollment tokens or shell metacharacters', () => {
     expect(isEnrollmentCode(VALID_TOKEN)).toBe(true)
-    expect(isEnrollmentCode('mc_enr_prod_us_0123456789abcdefghijkl')).toBe(true)
+    expect(isEnrollmentCode('mc_penr_prod_us_0123456789abcdefghijkl')).toBe(true)
+    expect(isEnrollmentCode('mc_enr_prod_us_0123456789abcdefghijkl')).toBe(false)
 
     expect(isEnrollmentCode('mc_pat_dev_0123456789ABCDEFGHIJKL')).toBe(false)
     expect(isEnrollmentCode('mc_wk_dev_0123456789ABCDEFGHIJKL')).toBe(false)
     expect(isEnrollmentCode('mc_tk_dev_0123456789ABCDEFGHIJKL')).toBe(false)
-    expect(isEnrollmentCode('mc_enr_dev_short')).toBe(false)
+    expect(isEnrollmentCode('mc_penr_dev_short')).toBe(false)
     expect(isEnrollmentCode(`${VALID_TOKEN}'; id #`)).toBe(false)
     expect(isEnrollmentCode(`${VALID_TOKEN}\n`)).toBe(false)
-    expect(isEnrollmentCode('mc_enr_bad__env_0123456789ABCDEFGHIJKL')).toBe(false)
-    expect(isEnrollmentCode(`mc_enr_dev_${'A'.repeat(260)}`)).toBe(false)
+    expect(isEnrollmentCode('mc_penr_bad__env_0123456789ABCDEFGHIJKL')).toBe(false)
+    expect(isEnrollmentCode(`mc_penr_dev_${'A'.repeat(260)}`)).toBe(false)
+  })
+
+  it('redacts portal codes and prevents CAPTCHA replay of every browser write', () => {
+    expect(containsWorkspaceSecretMarker(VALID_TOKEN)).toBe(true)
+    const event = scrubErrorEvent({ message: `token=${VALID_TOKEN}` }, { pathRedactors: WEB_PATH_REDACTORS })
+    expect(JSON.stringify(event)).not.toContain(VALID_TOKEN)
+    const prefix = `/${WorkspacePairingService.typeName}/`
+    for (const method of ['CreatePortalEnrollment', 'DecidePortalEnrollment', 'CancelPortalEnrollment']) {
+      expect(isNonReplayableProcedure(prefix + method)).toBe(true)
+    }
+    expect(isNonReplayableProcedure(prefix + 'GetPortalEnrollment')).toBe(false)
   })
 })

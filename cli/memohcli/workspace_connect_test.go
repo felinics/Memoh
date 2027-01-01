@@ -263,6 +263,9 @@ func TestWorkspaceConnectGuideSkipsTokenIssuanceForJSONAndRedirect(t *testing.T)
 	// Reject secret markers in --name and --workdir before any RPC call.
 	for _, args := range [][]string{
 		{"--name", "mc_enr_secret"},
+		{"--name", "device-mc_penr_live_hidden"},
+		{"--workdir", "/tmp/MC_PENR_live_hidden"},
+		{"--scope", "mc_penr_live_hidden"},
 		{"--workdir", "/tmp/mc_wk_secret"},
 	} {
 		stdout.Reset()

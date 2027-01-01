@@ -14,16 +14,17 @@ import (
 )
 
 const (
-	maxWorkspaceNameLen            = 120
-	Registered          Lifecycle  = "registered"
-	Disabled            Lifecycle  = "disabled"
-	Deleted             Lifecycle  = "deleted"
-	Rename              Change     = "rename"
-	Disable             Change     = "disable"
-	Enable              Change     = "enable"
-	Delete              Change     = "delete"
-	OwnerScopeUser      OwnerScope = "user"
-	OwnerScopeTenant    OwnerScope = "tenant"
+	DefaultPortalDisplayName            = "Workspace"
+	maxWorkspaceNameLen                 = 120
+	Registered               Lifecycle  = "registered"
+	Disabled                 Lifecycle  = "disabled"
+	Deleted                  Lifecycle  = "deleted"
+	Rename                   Change     = "rename"
+	Disable                  Change     = "disable"
+	Enable                   Change     = "enable"
+	Delete                   Change     = "delete"
+	OwnerScopeUser           OwnerScope = "user"
+	OwnerScopeTenant         OwnerScope = "tenant"
 )
 
 // Lifecycle is administrative state, not machine availability.
@@ -70,6 +71,14 @@ func (s OwnerScope) Valid() bool {
 }
 
 func NewRegistration(tenantID uuid.UUID, name string, scope OwnerScope, ownerUserID uuid.UUID, now time.Time) (Registration, error) {
+	return NewRegistrationWithID(public.NewWorkspaceID(), tenantID, name, scope, ownerUserID, now)
+}
+
+// NewRegistrationWithID consumes a server-reserved ID without changing registration validation.
+func NewRegistrationWithID(id public.WorkspaceID, tenantID uuid.UUID, name string, scope OwnerScope, ownerUserID uuid.UUID, now time.Time) (Registration, error) {
+	if id.IsZero() {
+		return Registration{}, apperr.FieldError(public.CodeInvalidInput, "workspace_id is required", "workspace_id", apperr.ViolationRequired, "workspace_id is required")
+	}
 	if tenantID == uuid.Nil() {
 		return Registration{}, apperr.FieldError(public.CodeInvalidInput, "tenant_id is required", "tenant_id", apperr.ViolationRequired, "tenant_id is required")
 	}
@@ -93,7 +102,7 @@ func NewRegistration(tenantID uuid.UUID, name string, scope OwnerScope, ownerUse
 	}
 	return Registration{
 		Lifecycle:   Registered,
-		ID:          public.NewWorkspaceID(),
+		ID:          id,
 		TenantID:    tenantID,
 		Name:        validated,
 		CreatedAt:   now.UTC(),

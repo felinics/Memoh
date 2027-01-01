@@ -2,6 +2,7 @@ package credential
 
 import (
 	"context"
+	"errors"
 	"time"
 	"uuid"
 
@@ -32,6 +33,9 @@ func (s *Service) resolveNativeRootGrant(ctx context.Context, in public.Credenti
 		return readErr
 	})
 	if err != nil {
+		if s.cleanupExpiredConfirmation(ctx, err) {
+			return authctx.AuthContext{}, false, invalidCredential()
+		}
 		s.markMissingIfNotFound(ctx, cacheKey, err)
 		return authctx.AuthContext{}, false, normalizeCredentialResolveError(err)
 	}
@@ -210,7 +214,22 @@ func (s *Service) lookupNativeTicket(ctx context.Context, digest []byte) (store.
 		row, readErr = s.store.ResolveNativeTicketByHash(txCtx, r, digest)
 		return readErr
 	})
+	if s.cleanupExpiredConfirmation(ctx, err) {
+		return store.ResolvedNativeTicket{}, invalidCredential()
+	}
 	return row, err
+}
+
+// Release the read connection before taking write locks. Failure to clean up
+// cannot authorize a request; the periodic reaper retries the same parent.
+func (s *Service) cleanupExpiredConfirmation(ctx context.Context, err error) bool {
+	expired, ok := errors.AsType[*store.ExpiredConfirmationError](err)
+	if ok && s.revokeUnconfirmed != nil {
+		if cleanupErr := s.revokeUnconfirmed(ctx, expired.UserID, expired.SessionID); cleanupErr != nil && s.logger != nil {
+			s.logger.WarnContext(ctx, "native confirmation cleanup failed")
+		}
+	}
+	return ok
 }
 
 // MatchesNativeLinkTicket implements public.NativeLinkTicketResolver.

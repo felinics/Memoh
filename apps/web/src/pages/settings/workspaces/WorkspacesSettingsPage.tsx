@@ -24,7 +24,7 @@ import {
 } from '@memohai/ui'
 import { useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal, Pause, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
-import { useCallback, useState } from 'react'
+import { useCallback, useLayoutEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   canManageWorkspace,
@@ -44,6 +44,7 @@ import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-
 import { formatDateTime } from '@/shared/format/datetime'
 import { useSettingsPages } from '@/shared/routing'
 import { ConnectWorkspaceDialog } from './ConnectWorkspaceDialog'
+import { clearPortalHandle, useWorkspaceEnrollment } from './useWorkspaceEnrollment'
 
 type PendingAction =
   | { readonly kind: 'disable'; readonly workspace: Workspace }
@@ -98,6 +99,10 @@ export function WorkspacesSettingsPage() {
 function WorkspacesAccessGate() {
   const m = useMessages()
   const access = useWorkspaceTenantAccessQuery()
+  const [generation, setGeneration] = useState(0)
+  useLayoutEffect(() => {
+    if (!access.isPending && !access.identity && !access.query.isError) clearPortalHandle()
+  }, [access.isPending, access.identity, access.query.isError])
   const { ref, targetProps } = useUiTarget<HTMLDivElement>('settings.workspaces', {
     absolute: true,
   })
@@ -156,7 +161,8 @@ function WorkspacesAccessGate() {
     <TargetScope prefix="settings.workspaces">
       <div ref={ref} {...targetProps}>
         <WorkspacesListContent
-          key={`${access.identity.userId}:${access.identity.tenantId}`}
+          key={`${access.identity.userId}:${access.identity.tenantId}:${access.identity.authVersion}:${generation}`}
+          onInvalidated={() => setGeneration((value) => value + 1)}
           identity={access.identity}
           canManageTenant={access.canManageTenant}
           onAccessLost={() => void access.query.refetch()}
@@ -170,10 +176,12 @@ function WorkspacesListContent({
   identity,
   canManageTenant,
   onAccessLost,
+  onInvalidated,
 }: {
   readonly identity: WorkspaceIdentity
   readonly canManageTenant: boolean
   readonly onAccessLost: () => void
+  readonly onInvalidated: () => void
 }) {
   const m = useMessages()
   const { locale } = useLocale()
@@ -200,6 +208,17 @@ function WorkspacesListContent({
     setPendingAction(null)
     onAccessLost()
   }, [onAccessLost])
+
+  const enrollment = useWorkspaceEnrollment({
+    identity, canManageTenant, onInvalidated,
+    onRegistered: invalidateList,
+    onAccessLost: handleAccessLost,
+    onRestore: () => setConnectOpen(true),
+  })
+  const openConnect = () => {
+    enrollment.show()
+    setConnectOpen(true)
+  }
 
   const handleEnable = async (workspace: Workspace) => {
     try {
@@ -233,6 +252,33 @@ function WorkspacesListContent({
   const hasData = Boolean(listQuery.data)
   const invalidPageToken = listQuery.isError && isInvalidPageTokenError(parseApiError(listQuery.error))
   const actionBusy = disableMutation.isPending || enableMutation.isPending || deleteMutation.isPending
+  const observationKey = enrollment.connectionObservation?.online
+    && enrollment.connectionObservation.onlineAt !== undefined
+    ? `${enrollment.connectionObservation.workspaceId}:${enrollment.connectionObservation.onlineAt}`
+    : null
+  const [observedLive, setObservedLive] = useState<{
+    readonly key: string
+    readonly status: 'online' | 'offline' | 'unknown'
+  } | null>(null)
+  const observedWorkspace = observationKey
+    && listQuery.dataUpdatedAt >= (enrollment.connectionObservation?.onlineAt ?? Infinity)
+    ? items.find((workspace) => workspace.id === enrollment.connectionObservation?.workspaceId)
+    : undefined
+  const observedLiveUpdate: 'online' | 'offline' | 'unknown' | null = observedWorkspace
+    ? observedWorkspace.lifecycle !== WorkspaceLifecycle.REGISTERED
+      ? 'offline'
+      : workspaceConnectionState(observedWorkspace)
+    : null
+  if (!observationKey || !connectOpen) {
+    if (observedLive !== null) setObservedLive(null)
+  } else if (
+    observedLiveUpdate !== null &&
+    (observedLive?.key !== observationKey || observedLive.status !== observedLiveUpdate)
+  ) {
+    setObservedLive({ key: observationKey, status: observedLiveUpdate })
+  }
+  const dialogLiveStatus: 'online' | 'offline' | 'unknown' =
+    observedLiveUpdate ?? (observationKey && observedLive?.key === observationKey ? observedLive.status : 'online')
 
   return (
     <div className="flex flex-col gap-5">
@@ -240,7 +286,7 @@ function WorkspacesListContent({
         <ModalShellTitleAction>
           <MobileTopBarButton
             label={m.workspaces_connectButton()}
-            onClick={() => setConnectOpen(true)}
+            onClick={openConnect}
           >
             <Plus size={20} strokeWidth={1.85} aria-hidden="true" />
           </MobileTopBarButton>
@@ -266,7 +312,7 @@ function WorkspacesListContent({
               variant="primary"
               size="sm"
               leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={() => setConnectOpen(true)}
+              onClick={openConnect}
             >
               {m.workspaces_connectButton()}
             </Button>
@@ -327,7 +373,7 @@ function WorkspacesListContent({
                 variant="primary"
                 size="sm"
                 leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
-                onClick={() => setConnectOpen(true)}
+                onClick={openConnect}
               >
                 {m.workspaces_connectButton()}
               </Button>
@@ -457,11 +503,16 @@ function WorkspacesListContent({
 
       <ConnectWorkspaceDialog
         open={connectOpen}
-        identity={identity}
+        enrollment={enrollment}
         canManageTenant={canManageTenant}
-        onOpenChange={setConnectOpen}
-        onRegistered={invalidateList}
-        onAccessLost={handleAccessLost}
+        liveStatus={dialogLiveStatus}
+        onOpenChange={(open) => {
+          if (!open) {
+            setObservedLive(null)
+            enrollment.dismiss()
+          }
+          setConnectOpen(open)
+        }}
       />
 
       <ConfirmDialog

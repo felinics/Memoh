@@ -1,6 +1,7 @@
 import {
   isInvalidPageTokenError,
   parseApiError,
+  WorkspaceLifecycle,
   type ListWorkspacesResponse,
   type Workspace,
 } from '@memoh/api-sdk'
@@ -27,10 +28,11 @@ import {
   useCurrentTeamId,
 } from '../transport/client'
 import { tenantClient, workspaceClient } from '../v2'
-import { isWorkspaceAccessLost, normalizeStrictConnectOrigin } from './helpers'
+import { isWorkspaceAccessLost, normalizeStrictConnectOrigin, workspaceConnectionState } from './helpers'
 
 export const WORKSPACE_PERMISSION_USE = 'workspace:use'
 export const WORKSPACE_PERMISSION_MANAGE = 'workspace:manage'
+export const WORKSPACES_LIST_POLL_MS = 5_000
 
 const TENANT_ID_HEADER = 'X-Memoh-Tenant-ID'
 const WORKSPACE_RPC_TIMEOUT_MS = 15_000
@@ -216,7 +218,11 @@ function rejectWorkspaceRead({ client, queryKey, signal }: QueryFunctionContext,
 export function useWorkspacesListQuery(
   identity: WorkspaceIdentity | null,
   pageToken = '',
-  options: { readonly enabled?: boolean; readonly pageSize?: number } = {},
+  options: {
+    readonly enabled?: boolean
+    readonly pageSize?: number
+    readonly refetchInterval?: number | false
+  } = {},
 ) {
   const queryClient = useQueryClient()
   const pageSize = options.pageSize ?? 20
@@ -228,6 +234,20 @@ export function useWorkspacesListQuery(
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: true,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      if (options.refetchInterval !== undefined) return options.refetchInterval
+      if (query.state.status === 'error') return false
+      const items = query.state.data?.items
+      if (!items || items.length === 0) return false
+      return items.some(
+        (workspace) =>
+          workspace.lifecycle === WorkspaceLifecycle.REGISTERED &&
+          workspaceConnectionState(workspace) !== 'offline',
+      )
+        ? WORKSPACES_LIST_POLL_MS
+        : false
+    },
     queryFn: async (context) => {
       if (!identity || !isCurrentWorkspaceIdentity(identity, queryClient)) return null
       const result = await workspaceClient

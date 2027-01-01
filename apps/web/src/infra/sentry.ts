@@ -3,9 +3,9 @@ import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { handlePotentialChunkError } from './chunk-recovery'
 import { getWebEnv } from './env'
 
-export const WORKSPACE_SECRET_MARKER_RE = /mc_(?:enr|wk|pat|tk)_/
+export const WORKSPACE_SECRET_MARKER_RE = /mc_(?:penr|enr|wk|pat|tk)_/
 
-export const WORKSPACE_SECRET_TOKEN_REDACTOR = /(?<=\bmc_(?:enr|wk|pat|tk)_)[^\s"'<>]+/g
+export const WORKSPACE_SECRET_TOKEN_REDACTOR = /(?<=mc_(?:penr|enr|wk|pat|tk)_)[^\s"'<>]+/g
 
 export const WEB_PATH_REDACTORS: readonly RegExp[] = Object.freeze([
   /(?<=\/teams\/invites\/)[^/?#\s"'<>]+/g,

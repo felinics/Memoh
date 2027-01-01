@@ -27,6 +27,27 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// WorkspacePairingServiceCreatePortalEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's CreatePortalEnrollment RPC.
+	WorkspacePairingServiceCreatePortalEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/CreatePortalEnrollment"
+	// WorkspacePairingServiceGetPortalEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's GetPortalEnrollment RPC.
+	WorkspacePairingServiceGetPortalEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/GetPortalEnrollment"
+	// WorkspacePairingServiceDecidePortalEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's DecidePortalEnrollment RPC.
+	WorkspacePairingServiceDecidePortalEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/DecidePortalEnrollment"
+	// WorkspacePairingServiceCancelPortalEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's CancelPortalEnrollment RPC.
+	WorkspacePairingServiceCancelPortalEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/CancelPortalEnrollment"
+	// WorkspacePairingServiceRedeemPortalEnrollmentProcedure is the procedure name of the
+	// WorkspacePairingService's RedeemPortalEnrollment RPC.
+	WorkspacePairingServiceRedeemPortalEnrollmentProcedure = "/memoh.workspace.v1.WorkspacePairingService/RedeemPortalEnrollment"
+	// WorkspacePairingServiceGetPortalEnrollmentProgressProcedure is the procedure name of the
+	// WorkspacePairingService's GetPortalEnrollmentProgress RPC.
+	WorkspacePairingServiceGetPortalEnrollmentProgressProcedure = "/memoh.workspace.v1.WorkspacePairingService/GetPortalEnrollmentProgress"
+	// WorkspacePairingServiceCancelPortalEnrollmentByProofProcedure is the procedure name of the
+	// WorkspacePairingService's CancelPortalEnrollmentByProof RPC.
+	WorkspacePairingServiceCancelPortalEnrollmentByProofProcedure = "/memoh.workspace.v1.WorkspacePairingService/CancelPortalEnrollmentByProof"
 	// WorkspacePairingServiceCreateConnectTokenProcedure is the procedure name of the
 	// WorkspacePairingService's CreateConnectToken RPC.
 	WorkspacePairingServiceCreateConnectTokenProcedure = "/memoh.workspace.v1.WorkspacePairingService/CreateConnectToken"
@@ -51,6 +72,56 @@ const (
 )
 
 var (
+	workspacePairingServiceCreatePortalEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("CreatePortalEnrollment"),
+			Procedure:  WorkspacePairingServiceCreatePortalEnrollmentProcedure,
+		}
+	})
+	workspacePairingServiceGetPortalEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("GetPortalEnrollment"),
+			Procedure:        WorkspacePairingServiceGetPortalEnrollmentProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	workspacePairingServiceDecidePortalEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("DecidePortalEnrollment"),
+			Procedure:  WorkspacePairingServiceDecidePortalEnrollmentProcedure,
+		}
+	})
+	workspacePairingServiceCancelPortalEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("CancelPortalEnrollment"),
+			Procedure:  WorkspacePairingServiceCancelPortalEnrollmentProcedure,
+		}
+	})
+	workspacePairingServiceRedeemPortalEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("RedeemPortalEnrollment"),
+			Procedure:  WorkspacePairingServiceRedeemPortalEnrollmentProcedure,
+		}
+	})
+	workspacePairingServiceGetPortalEnrollmentProgressSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("GetPortalEnrollmentProgress"),
+			Procedure:  WorkspacePairingServiceGetPortalEnrollmentProgressProcedure,
+		}
+	})
+	workspacePairingServiceCancelPortalEnrollmentByProofSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_workspace_v1_pairing_proto.Services().ByName("WorkspacePairingService").Methods().ByName("CancelPortalEnrollmentByProof"),
+			Procedure:  WorkspacePairingServiceCancelPortalEnrollmentByProofProcedure,
+		}
+	})
 	workspacePairingServiceCreateConnectTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -86,6 +157,20 @@ var (
 // WorkspacePairingServiceClient is a client for the memoh.workspace.v1.WorkspacePairingService
 // service.
 type WorkspacePairingServiceClient interface {
+	// Require a live browser session and additional workspace:manage for tenant ownership.
+	CreatePortalEnrollment(context.Context, *v1.CreatePortalEnrollmentRequest) (*v1.CreatePortalEnrollmentResponse, error)
+	// Only the initiating actor in the original browser session and tenant may read this.
+	GetPortalEnrollment(context.Context, *v1.GetPortalEnrollmentRequest) (*v1.GetPortalEnrollmentResponse, error)
+	// Decide the exact snapshot displayed in the initiating browser.
+	DecidePortalEnrollment(context.Context, *v1.DecidePortalEnrollmentRequest) (*v1.DecidePortalEnrollmentResponse, error)
+	// Cancel before claim from the initiating browser session only.
+	CancelPortalEnrollment(context.Context, *v1.CancelPortalEnrollmentRequest) (*v1.CancelPortalEnrollmentResponse, error)
+	// Anonymous exchange only. Reserve an ID without registering a workspace.
+	RedeemPortalEnrollment(context.Context, *v1.RedeemPortalEnrollmentRequest) (*v1.RedeemPortalEnrollmentResponse, error)
+	// Recover a lost exchange response without replaying the token. Keep proof out of URLs.
+	GetPortalEnrollmentProgress(context.Context, *v1.GetPortalEnrollmentProgressRequest) (*v1.GetPortalEnrollmentProgressResponse, error)
+	// A polling proof can cancel only while awaiting approval.
+	CancelPortalEnrollmentByProof(context.Context, *v1.CancelPortalEnrollmentByProofRequest) (*v1.CancelPortalEnrollmentByProofResponse, error)
 	// Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
@@ -106,6 +191,20 @@ func NewWorkspacePairingServiceClient(client *connect.Client) WorkspacePairingSe
 // WorkspacePairingServiceHandler is an implementation of the
 // memoh.workspace.v1.WorkspacePairingService service.
 type WorkspacePairingServiceHandler interface {
+	// Require a live browser session and additional workspace:manage for tenant ownership.
+	CreatePortalEnrollment(context.Context, *v1.CreatePortalEnrollmentRequest) (*v1.CreatePortalEnrollmentResponse, error)
+	// Only the initiating actor in the original browser session and tenant may read this.
+	GetPortalEnrollment(context.Context, *v1.GetPortalEnrollmentRequest) (*v1.GetPortalEnrollmentResponse, error)
+	// Decide the exact snapshot displayed in the initiating browser.
+	DecidePortalEnrollment(context.Context, *v1.DecidePortalEnrollmentRequest) (*v1.DecidePortalEnrollmentResponse, error)
+	// Cancel before claim from the initiating browser session only.
+	CancelPortalEnrollment(context.Context, *v1.CancelPortalEnrollmentRequest) (*v1.CancelPortalEnrollmentResponse, error)
+	// Anonymous exchange only. Reserve an ID without registering a workspace.
+	RedeemPortalEnrollment(context.Context, *v1.RedeemPortalEnrollmentRequest) (*v1.RedeemPortalEnrollmentResponse, error)
+	// Recover a lost exchange response without replaying the token. Keep proof out of URLs.
+	GetPortalEnrollmentProgress(context.Context, *v1.GetPortalEnrollmentProgressRequest) (*v1.GetPortalEnrollmentProgressResponse, error)
+	// A polling proof can cancel only while awaiting approval.
+	CancelPortalEnrollmentByProof(context.Context, *v1.CancelPortalEnrollmentByProofRequest) (*v1.CancelPortalEnrollmentByProofResponse, error)
 	// Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
 	CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error)
 	// Check whether an issued enrollment token is pending, redeemed, or expired.
@@ -121,6 +220,13 @@ type WorkspacePairingServiceHandler interface {
 func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc WorkspacePairingServiceHandler) {
 	adapter := workspacePairingServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: workspacePairingServiceCreatePortalEnrollmentSpec(), Handler: adapter.createPortalEnrollment},
+		connect.Method{Spec: workspacePairingServiceGetPortalEnrollmentSpec(), Handler: adapter.getPortalEnrollment},
+		connect.Method{Spec: workspacePairingServiceDecidePortalEnrollmentSpec(), Handler: adapter.decidePortalEnrollment},
+		connect.Method{Spec: workspacePairingServiceCancelPortalEnrollmentSpec(), Handler: adapter.cancelPortalEnrollment},
+		connect.Method{Spec: workspacePairingServiceRedeemPortalEnrollmentSpec(), Handler: adapter.redeemPortalEnrollment},
+		connect.Method{Spec: workspacePairingServiceGetPortalEnrollmentProgressSpec(), Handler: adapter.getPortalEnrollmentProgress},
+		connect.Method{Spec: workspacePairingServiceCancelPortalEnrollmentByProofSpec(), Handler: adapter.cancelPortalEnrollmentByProof},
 		connect.Method{Spec: workspacePairingServiceCreateConnectTokenSpec(), Handler: adapter.createConnectToken},
 		connect.Method{Spec: workspacePairingServiceGetConnectStatusSpec(), Handler: adapter.getConnectStatus},
 		connect.Method{Spec: workspacePairingServiceRedeemWorkspaceEnrollmentSpec(), Handler: adapter.redeemWorkspaceEnrollment},
@@ -130,6 +236,34 @@ func RegisterWorkspacePairingServiceHandler(server *connect.Server, svc Workspac
 
 // UnimplementedWorkspacePairingServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedWorkspacePairingServiceHandler struct{}
+
+func (UnimplementedWorkspacePairingServiceHandler) CreatePortalEnrollment(context.Context, *v1.CreatePortalEnrollmentRequest) (*v1.CreatePortalEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CreatePortalEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) GetPortalEnrollment(context.Context, *v1.GetPortalEnrollmentRequest) (*v1.GetPortalEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) DecidePortalEnrollment(context.Context, *v1.DecidePortalEnrollmentRequest) (*v1.DecidePortalEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.DecidePortalEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) CancelPortalEnrollment(context.Context, *v1.CancelPortalEnrollmentRequest) (*v1.CancelPortalEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) RedeemPortalEnrollment(context.Context, *v1.RedeemPortalEnrollmentRequest) (*v1.RedeemPortalEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.RedeemPortalEnrollment is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) GetPortalEnrollmentProgress(context.Context, *v1.GetPortalEnrollmentProgressRequest) (*v1.GetPortalEnrollmentProgressResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollmentProgress is not implemented")
+}
+
+func (UnimplementedWorkspacePairingServiceHandler) CancelPortalEnrollmentByProof(context.Context, *v1.CancelPortalEnrollmentByProofRequest) (*v1.CancelPortalEnrollmentByProofResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollmentByProof is not implemented")
+}
 
 func (UnimplementedWorkspacePairingServiceHandler) CreateConnectToken(context.Context, *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.v1.WorkspacePairingService.CreateConnectToken is not implemented")
@@ -149,6 +283,62 @@ func (UnimplementedWorkspacePairingServiceHandler) GetWorkspaceEnrollmentReceipt
 
 type workspacePairingServiceClient struct {
 	client *connect.Client
+}
+
+func (c *workspacePairingServiceClient) CreatePortalEnrollment(ctx context.Context, req *v1.CreatePortalEnrollmentRequest) (*v1.CreatePortalEnrollmentResponse, error) {
+	var res v1.CreatePortalEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceCreatePortalEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) GetPortalEnrollment(ctx context.Context, req *v1.GetPortalEnrollmentRequest) (*v1.GetPortalEnrollmentResponse, error) {
+	var res v1.GetPortalEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceGetPortalEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) DecidePortalEnrollment(ctx context.Context, req *v1.DecidePortalEnrollmentRequest) (*v1.DecidePortalEnrollmentResponse, error) {
+	var res v1.DecidePortalEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceDecidePortalEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) CancelPortalEnrollment(ctx context.Context, req *v1.CancelPortalEnrollmentRequest) (*v1.CancelPortalEnrollmentResponse, error) {
+	var res v1.CancelPortalEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceCancelPortalEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) RedeemPortalEnrollment(ctx context.Context, req *v1.RedeemPortalEnrollmentRequest) (*v1.RedeemPortalEnrollmentResponse, error) {
+	var res v1.RedeemPortalEnrollmentResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceRedeemPortalEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) GetPortalEnrollmentProgress(ctx context.Context, req *v1.GetPortalEnrollmentProgressRequest) (*v1.GetPortalEnrollmentProgressResponse, error) {
+	var res v1.GetPortalEnrollmentProgressResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceGetPortalEnrollmentProgressSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *workspacePairingServiceClient) CancelPortalEnrollmentByProof(ctx context.Context, req *v1.CancelPortalEnrollmentByProofRequest) (*v1.CancelPortalEnrollmentByProofResponse, error) {
+	var res v1.CancelPortalEnrollmentByProofResponse
+	if err := c.client.CallUnary(ctx, workspacePairingServiceCancelPortalEnrollmentByProofSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *workspacePairingServiceClient) CreateConnectToken(ctx context.Context, req *v1.CreateConnectTokenRequest) (*v1.CreateConnectTokenResponse, error) {
@@ -185,6 +375,90 @@ func (c *workspacePairingServiceClient) GetWorkspaceEnrollmentReceipt(ctx contex
 
 type workspacePairingServiceHandler struct {
 	svc WorkspacePairingServiceHandler
+}
+
+func (h workspacePairingServiceHandler) createPortalEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreatePortalEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreatePortalEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) getPortalEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPortalEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPortalEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) decidePortalEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DecidePortalEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DecidePortalEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) cancelPortalEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelPortalEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelPortalEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) redeemPortalEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.RedeemPortalEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.RedeemPortalEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) getPortalEnrollmentProgress(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetPortalEnrollmentProgressRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetPortalEnrollmentProgress(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h workspacePairingServiceHandler) cancelPortalEnrollmentByProof(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CancelPortalEnrollmentByProofRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CancelPortalEnrollmentByProof(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
 }
 
 func (h workspacePairingServiceHandler) createConnectToken(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {

@@ -70,11 +70,14 @@ func TestWorkspaceCoreMigrationUpDownUpAndRoleGrantsAndRLS(t *testing.T) {
 			}
 		}
 	}
-	if len(sources) != 14 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
+	if len(sources) != 17 || !strings.HasSuffix(sources[3], "_workspace_owner_scope.sql") ||
 		!strings.HasSuffix(sources[10], "_workspace_retire_static.sql") ||
 		!strings.HasSuffix(sources[11], "_workspace_validate_retirement.sql") ||
 		!strings.HasSuffix(sources[12], "_workspace_native_only.sql") ||
 		!strings.HasSuffix(sources[13], "_workspace_contract_credentials.sql") ||
+		!strings.HasSuffix(sources[14], "_workspace_portal_approvals.sql") ||
+		!strings.HasSuffix(sources[15], "_workspace_portal_approvals_validate.sql") ||
+		!strings.HasSuffix(sources[16], "_workspace_enrollments_portal_indexes.sql") ||
 		!strings.HasSuffix(sources[8], "_workspace_session_only.sql") ||
 		!strings.HasSuffix(sources[9], "_workspace_session_only_validate.sql") ||
 		!strings.HasSuffix(sources[6], "_workspace_native_session_binding.sql") ||

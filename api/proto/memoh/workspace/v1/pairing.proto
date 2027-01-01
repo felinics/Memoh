@@ -73,6 +73,8 @@ message RedeemWorkspaceEnrollmentRequest {
   WorkspaceOwnerScope owner_scope = 3;
   // Random nonzero UUID saved before redemption for authenticated recovery.
   string attempt_id = 4;
+  // Tenant TypeID (tnt_<base32>) checked before consumption. Empty for older clients.
+  string expected_tenant_id = 5;
 }
 
 // RedeemWorkspaceEnrollmentResponse returns a non-secret registration receipt.
@@ -154,9 +156,240 @@ message RevokeWorkspaceNativeBindingResponse {
   bool revoked = 1;
 }
 
+// ISSUED precedes the device snapshot. Terminal states never return to ISSUED.
+enum PortalEnrollmentState {
+  PORTAL_ENROLLMENT_STATE_UNSPECIFIED = 0;
+  PORTAL_ENROLLMENT_STATE_ISSUED = 1;
+  PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL = 2;
+  PORTAL_ENROLLMENT_STATE_APPROVED = 3;
+  PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND = 4;
+  PORTAL_ENROLLMENT_STATE_COMPLETE = 5;
+  PORTAL_ENROLLMENT_STATE_DENIED = 6;
+  PORTAL_ENROLLMENT_STATE_CANCELED = 7;
+  PORTAL_ENROLLMENT_STATE_EXPIRED = 8;
+  PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED = 9;
+}
+
+enum PortalSessionMode {
+  PORTAL_SESSION_MODE_UNSPECIFIED = 0;
+  PORTAL_SESSION_MODE_NEW_SESSION = 1;
+  PORTAL_SESSION_MODE_REUSE_SESSION = 2;
+}
+
+enum PortalEnrollmentDecision {
+  PORTAL_ENROLLMENT_DECISION_UNSPECIFIED = 0;
+  PORTAL_ENROLLMENT_DECISION_APPROVE = 1;
+  PORTAL_ENROLLMENT_DECISION_DENY = 2;
+}
+
+message CreatePortalEnrollmentRequest {
+  // Defaults to "Workspace", never a device identifier.
+  string display_name = 1;
+  WorkspaceOwnerScope owner_scope = 2;
+  // Installer input only; not persisted at issuance.
+  string workdir = 3;
+}
+
+// Immutable installer metadata for checking both secret-free commands.
+message PortalInstallTarget {
+  string base_url = 1;
+  string version = 2;
+  string posix_script_sha = 3;
+  string windows_script_sha = 4;
+}
+
+message CreatePortalEnrollmentResponse {
+  // Enrollment TypeID (wen_<base32>).
+  string enrollment_id = 1;
+  // Returned exactly once, separately from both commands (mc_penr_<env>_<payload>).
+  string token = 2;
+  string command_posix = 3;
+  string command_powershell = 4;
+  PortalInstallTarget install_target = 5;
+  google.protobuf.Timestamp exchange_expires_at = 6;
+  string protocol_version = 7;
+  string scope_version = 8;
+}
+
+// Browser-only snapshot. Omit hostname, device_name and workdir on expiry or termination.
+message PortalEnrollmentProjection {
+  string enrollment_id = 1; // wen_<base32>
+  PortalEnrollmentState state = 2;
+  int64 revision = 3;
+  string attempt_id = 4; // Device UUID, absent before exchange.
+  string reserved_workspace_id = 5; // wks_<base32>
+  string workspace_id = 6; // wks_<base32>, only after binding.
+  WorkspaceOwnerScope owner_scope = 7;
+  PortalSessionMode session_mode = 8;
+  // Read-only visual comparison aid, not a credential or proof of hardware identity.
+  string verification_fingerprint = 9;
+  string hostname = 10;
+  string device_name = 11;
+  string platform = 12;
+  string arch = 13;
+  string workdir = 14;
+  string client_version = 15;
+  string workspace_display_name = 16;
+  string initiator_display = 17;
+  string tenant_id = 18; // tnt_<base32>
+  string tenant_name = 19;
+  string expected_old_workspace_id = 20; // wks_<base32>
+  google.protobuf.Timestamp exchange_expires_at = 21;
+  google.protobuf.Timestamp approval_expires_at = 22;
+  google.protobuf.Timestamp claim_expires_at = 23;
+  google.protobuf.Timestamp confirm_expires_at = 24;
+}
+
+message GetPortalEnrollmentRequest {
+  string enrollment_id = 1; // wen_<base32>
+}
+
+message GetPortalEnrollmentResponse {
+  PortalEnrollmentProjection projection = 1;
+}
+
+message DecidePortalEnrollmentRequest {
+  string enrollment_id = 1; // wen_<base32>
+  string attempt_id = 2; // UUID
+  string reserved_workspace_id = 3; // wks_<base32>
+  WorkspaceOwnerScope owner_scope = 4;
+  int64 revision = 5;
+  PortalEnrollmentDecision decision = 6;
+}
+
+message DecidePortalEnrollmentResponse {
+  PortalEnrollmentProjection projection = 1;
+}
+
+message CancelPortalEnrollmentRequest {
+  string enrollment_id = 1; // wen_<base32>
+}
+
+message CancelPortalEnrollmentResponse {
+  PortalEnrollmentProjection projection = 1;
+}
+
+message RedeemPortalEnrollmentRequest {
+  string token = 1; // mc_penr_<env>_<payload>
+  string attempt_id = 2; // Fresh nonzero UUID.
+  // Unpadded Base64URL of SHA-256(ASCII(code_verifier)), as in PKCE S256.
+  string code_challenge = 3;
+  // Raw 32-byte SHA-256(ASCII(poll_proof)); independent of the verifier.
+  bytes poll_proof_sha256 = 4;
+  WorkspaceOwnerScope owner_scope = 5;
+  string hostname = 6;
+  string device_name = 7;
+  // Cannot override the issued display name or substitute the hostname.
+  string workspace_name = 8;
+  string workdir = 9;
+  string platform = 10;
+  string arch = 11;
+  string client_version = 12;
+  PortalSessionMode session_mode = 13;
+  string expected_reuse_session_id = 14; // ses_<base32>
+  string expected_old_workspace_id = 15; // wks_<base32>
+  string expected_old_credential_id = 16; // wcr_<base32>
+  optional int64 expected_old_access_revision = 17;
+  optional int64 expected_context_generation = 18;
+}
+
+message RedeemPortalEnrollmentResponse {
+  string enrollment_id = 1; // wen_<base32>
+  string tenant_id = 2; // tnt_<base32>
+  string reserved_workspace_id = 3; // wks_<base32>
+  WorkspaceOwnerScope owner_scope = 4;
+  PortalSessionMode session_mode = 5;
+  string verification_fingerprint = 6;
+  google.protobuf.Timestamp approval_expires_at = 7;
+  int32 poll_interval_seconds = 8;
+}
+
+message GetPortalEnrollmentProgressRequest {
+  string attempt_id = 1; // UUID
+  string poll_proof = 2; // Original 43-character Base64URL secret.
+}
+
+message GetPortalEnrollmentProgressResponse {
+  PortalEnrollmentState state = 1;
+  string enrollment_id = 2; // wen_<base32>
+  string tenant_id = 3; // tnt_<base32>
+  string reserved_workspace_id = 4; // wks_<base32>
+  WorkspaceOwnerScope owner_scope = 5;
+  PortalSessionMode session_mode = 6;
+  string verification_fingerprint = 7;
+  google.protobuf.Timestamp approval_expires_at = 8;
+  google.protobuf.Timestamp claim_expires_at = 9;
+  int32 poll_interval_seconds = 10;
+}
+
+message CancelPortalEnrollmentByProofRequest {
+  string attempt_id = 1; // UUID
+  string poll_proof = 2; // Original 43-character Base64URL secret.
+}
+
+message CancelPortalEnrollmentByProofResponse {
+  PortalEnrollmentState state = 1;
+}
+
 // WorkspacePairingService coordinates registration using a single-use token.
 service WorkspacePairingService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Require a live browser session and additional workspace:manage for tenant ownership.
+  rpc CreatePortalEnrollment(CreatePortalEnrollmentRequest) returns (CreatePortalEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Only the initiating actor in the original browser session and tenant may read this.
+  rpc GetPortalEnrollment(GetPortalEnrollmentRequest) returns (GetPortalEnrollmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Decide the exact snapshot displayed in the initiating browser.
+  rpc DecidePortalEnrollment(DecidePortalEnrollmentRequest) returns (DecidePortalEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Cancel before claim from the initiating browser session only.
+  rpc CancelPortalEnrollment(CancelPortalEnrollmentRequest) returns (CancelPortalEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_TENANT
+      allow_machine: false
+      permission: "workspace:use"
+    };
+  }
+
+  // Anonymous exchange only. Reserve an ID without registering a workspace.
+  rpc RedeemPortalEnrollment(RedeemPortalEnrollmentRequest) returns (RedeemPortalEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // Recover a lost exchange response without replaying the token. Keep proof out of URLs.
+  rpc GetPortalEnrollmentProgress(GetPortalEnrollmentProgressRequest) returns (GetPortalEnrollmentProgressResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // A polling proof can cancel only while awaiting approval.
+  rpc CancelPortalEnrollmentByProof(CancelPortalEnrollmentByProofRequest) returns (CancelPortalEnrollmentByProofResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
 
   // Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
   rpc CreateConnectToken(CreateConnectTokenRequest) returns (CreateConnectTokenResponse) {

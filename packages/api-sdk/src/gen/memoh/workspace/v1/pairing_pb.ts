@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file memoh/workspace/v1/pairing.proto.
  */
 export const file_memoh_workspace_v1_pairing: GenFile = /*@__PURE__*/
-  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSKRAQogUmVkZWVtV29ya3NwYWNlRW5yb2xsbWVudFJlcXVlc3QSDQoFdG9rZW4YASABKAkSDAoEbmFtZRgCIAEoCRI8Cgtvd25lcl9zY29wZRgDIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhIKCmF0dGVtcHRfaWQYBCABKAkitgEKIVJlZGVlbVdvcmtzcGFjZUVucm9sbG1lbnRSZXNwb25zZRIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOd29ya3NwYWNlX25hbWUYAiABKAkSEQoJdGVuYW50X2lkGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUSEgoKYXR0ZW1wdF9pZBgFIAEoCSI6CiRHZXRXb3Jrc3BhY2VFbnJvbGxtZW50UmVjZWlwdFJlcXVlc3QSEgoKYXR0ZW1wdF9pZBgBIAEoCSLTAQolR2V0V29ya3NwYWNlRW5yb2xsbWVudFJlY2VpcHRSZXNwb25zZRIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOd29ya3NwYWNlX25hbWUYAiABKAkSEQoJdGVuYW50X2lkGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUSEgoKYXR0ZW1wdF9pZBgFIAEoCRIXCg9hY2Nlc3NfcmV2aXNpb24YBiABKAMi8QIKIUJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHgoWZXhwZWN0ZWRfY3JlZGVudGlhbF9pZBgCIAEoCRIZChFuYXRpdmVfc2Vzc2lvbl9pZBgDIAEoCRJFChRleHBlY3RlZF9vd25lcl9zY29wZRgEIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEiMKG2V4cGVjdGVkX2NvbnRleHRfZ2VuZXJhdGlvbhgFIAEoAxIlChhleHBlY3RlZF9hY2Nlc3NfcmV2aXNpb24YBiABKANIAIgBARIkChxyZXBsYWNlX3Nlc3Npb25fd29ya3NwYWNlX2lkGAcgASgJEiUKHXJlcGxhY2Vfc2Vzc2lvbl9jcmVkZW50aWFsX2lkGAggASgJQhsKGV9leHBlY3RlZF9hY2Nlc3NfcmV2aXNpb24iYAoiQmluZFdvcmtzcGFjZU5hdGl2ZVNlc3Npb25SZXNwb25zZRIVCg1jcmVkZW50aWFsX2lkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRINCgVib3VuZBgDIAEoCCI4CiBHZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkihwIKIUdldFdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdSZXNwb25zZRINCgVib3VuZBgBIAEoCBIVCg1jcmVkZW50aWFsX2lkGAIgASgJEhQKDHdvcmtzcGFjZV9pZBgDIAEoCRIuCgpjcmVhdGVkX2F0GAQgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIfChdib3VuZF90b19jYWxsZXJfc2Vzc2lvbhgFIAEoCBI8Cgtvd25lcl9zY29wZRgGIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhcKD2FjY2Vzc19yZXZpc2lvbhgHIAEoAyJbCiNSZXZva2VXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSHgoWZXhwZWN0ZWRfY3JlZGVudGlhbF9pZBgCIAEoCSI3CiRSZXZva2VXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVzcG9uc2USDwoHcmV2b2tlZBgBIAEoCCqhAQoSQ29ubmVjdFRva2VuU3RhdHVzEiQKIENPTk5FQ1RfVE9LRU5fU1RBVFVTX1VOU1BFQ0lGSUVEEAASIAocQ09OTkVDVF9UT0tFTl9TVEFUVVNfUEVORElORxABEiEKHUNPTk5FQ1RfVE9LRU5fU1RBVFVTX1JFREVFTUVEEAISIAocQ09OTkVDVF9UT0tFTl9TVEFUVVNfRVhQSVJFRBADMoYFChdXb3Jrc3BhY2VQYWlyaW5nU2VydmljZRKOAQoSQ3JlYXRlQ29ubmVjdFRva2VuEi0ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlcXVlc3QaLi5tZW1vaC53b3Jrc3BhY2UudjEuQ3JlYXRlQ29ubmVjdFRva2VuUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USiwEKEEdldENvbm5lY3RTdGF0dXMSKy5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QaLC5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEpABChlSZWRlZW1Xb3Jrc3BhY2VFbnJvbGxtZW50EjQubWVtb2gud29ya3NwYWNlLnYxLlJlZGVlbVdvcmtzcGFjZUVucm9sbG1lbnRSZXF1ZXN0GjUubWVtb2gud29ya3NwYWNlLnYxLlJlZGVlbVdvcmtzcGFjZUVucm9sbG1lbnRSZXNwb25zZSIGirUYAggBErABCh1HZXRXb3Jrc3BhY2VFbnJvbGxtZW50UmVjZWlwdBI4Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VFbnJvbGxtZW50UmVjZWlwdFJlcXVlc3QaOS5tZW1vaC53b3Jrc3BhY2UudjEuR2V0V29ya3NwYWNlRW5yb2xsbWVudFJlY2VpcHRSZXNwb25zZSIakAIBirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UaBoq1GAIIATKiBAodV29ya3NwYWNlTmF0aXZlQmluZGluZ1NlcnZpY2USpAEKGkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uEjUubWVtb2gud29ya3NwYWNlLnYxLkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uUmVxdWVzdBo2Lm1lbW9oLndvcmtzcGFjZS52MS5CaW5kV29ya3NwYWNlTmF0aXZlU2Vzc2lvblJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKkAQoZR2V0V29ya3NwYWNlTmF0aXZlQmluZGluZxI0Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVxdWVzdBo1Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEqoBChxSZXZva2VXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nEjcubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdSZXF1ZXN0GjgubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UaBoq1GAIIAUJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
+  fileDesc("CiBtZW1vaC93b3Jrc3BhY2UvdjEvcGFpcmluZy5wcm90bxISbWVtb2gud29ya3NwYWNlLnYxIo8BChlDcmVhdGVDb25uZWN0VG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSDwoHd29ya2RpchgCIAEoCRIVCg1zZXJ2ZXJfb3JpZ2luGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUiggIKGkNyZWF0ZUNvbm5lY3RUb2tlblJlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSDQoFdG9rZW4YAiABKAkSFQoNc2VydmVyX29yaWdpbhgDIAEoCRIPCgdjb21tYW5kGAQgASgJEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEgwKBG5hbWUYBiABKAkSPAoLb3duZXJfc2NvcGUYByABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIaChJwb3dlcnNoZWxsX2NvbW1hbmQYCCABKAkiMAoXR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSKFAgoYR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlEhUKDWVucm9sbG1lbnRfaWQYASABKAkSNgoGc3RhdHVzGAIgASgOMiYubWVtb2gud29ya3NwYWNlLnYxLkNvbm5lY3RUb2tlblN0YXR1cxIuCgpleHBpcmVzX2F0GAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIUCgx3b3Jrc3BhY2VfaWQYBCABKAkSFgoOd29ya3NwYWNlX25hbWUYBSABKAkSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZSKtAQogUmVkZWVtV29ya3NwYWNlRW5yb2xsbWVudFJlcXVlc3QSDQoFdG9rZW4YASABKAkSDAoEbmFtZRgCIAEoCRI8Cgtvd25lcl9zY29wZRgDIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhIKCmF0dGVtcHRfaWQYBCABKAkSGgoSZXhwZWN0ZWRfdGVuYW50X2lkGAUgASgJIrYBCiFSZWRlZW1Xb3Jrc3BhY2VFbnJvbGxtZW50UmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRI8Cgtvd25lcl9zY29wZRgEIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhIKCmF0dGVtcHRfaWQYBSABKAkiOgokR2V0V29ya3NwYWNlRW5yb2xsbWVudFJlY2VpcHRSZXF1ZXN0EhIKCmF0dGVtcHRfaWQYASABKAki0wEKJUdldFdvcmtzcGFjZUVucm9sbG1lbnRSZWNlaXB0UmVzcG9uc2USFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDndvcmtzcGFjZV9uYW1lGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRI8Cgtvd25lcl9zY29wZRgEIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhIKCmF0dGVtcHRfaWQYBSABKAkSFwoPYWNjZXNzX3JldmlzaW9uGAYgASgDIvECCiFCaW5kV29ya3NwYWNlTmF0aXZlU2Vzc2lvblJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEh4KFmV4cGVjdGVkX2NyZWRlbnRpYWxfaWQYAiABKAkSGQoRbmF0aXZlX3Nlc3Npb25faWQYAyABKAkSRQoUZXhwZWN0ZWRfb3duZXJfc2NvcGUYBCABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIjChtleHBlY3RlZF9jb250ZXh0X2dlbmVyYXRpb24YBSABKAMSJQoYZXhwZWN0ZWRfYWNjZXNzX3JldmlzaW9uGAYgASgDSACIAQESJAoccmVwbGFjZV9zZXNzaW9uX3dvcmtzcGFjZV9pZBgHIAEoCRIlCh1yZXBsYWNlX3Nlc3Npb25fY3JlZGVudGlhbF9pZBgIIAEoCUIbChlfZXhwZWN0ZWRfYWNjZXNzX3JldmlzaW9uImAKIkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uUmVzcG9uc2USFQoNY3JlZGVudGlhbF9pZBgBIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAiABKAkSDQoFYm91bmQYAyABKAgiOAogR2V0V29ya3NwYWNlTmF0aXZlQmluZGluZ1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJIocCCiFHZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVzcG9uc2USDQoFYm91bmQYASABKAgSFQoNY3JlZGVudGlhbF9pZBgCIAEoCRIUCgx3b3Jrc3BhY2VfaWQYAyABKAkSLgoKY3JlYXRlZF9hdBgEIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASHwoXYm91bmRfdG9fY2FsbGVyX3Nlc3Npb24YBSABKAgSPAoLb3duZXJfc2NvcGUYBiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIXCg9hY2Nlc3NfcmV2aXNpb24YByABKAMiWwojUmV2b2tlV29ya3NwYWNlTmF0aXZlQmluZGluZ1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEh4KFmV4cGVjdGVkX2NyZWRlbnRpYWxfaWQYAiABKAkiNwokUmV2b2tlV29ya3NwYWNlTmF0aXZlQmluZGluZ1Jlc3BvbnNlEg8KB3Jldm9rZWQYASABKAgihAEKHUNyZWF0ZVBvcnRhbEVucm9sbG1lbnRSZXF1ZXN0EhQKDGRpc3BsYXlfbmFtZRgBIAEoCRI8Cgtvd25lcl9zY29wZRgCIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEg8KB3dvcmtkaXIYAyABKAkibgoTUG9ydGFsSW5zdGFsbFRhcmdldBIQCghiYXNlX3VybBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhgKEHBvc2l4X3NjcmlwdF9zaGEYAyABKAkSGgoSd2luZG93c19zY3JpcHRfc2hhGAQgASgJIqQCCh5DcmVhdGVQb3J0YWxFbnJvbGxtZW50UmVzcG9uc2USFQoNZW5yb2xsbWVudF9pZBgBIAEoCRINCgV0b2tlbhgCIAEoCRIVCg1jb21tYW5kX3Bvc2l4GAMgASgJEhoKEmNvbW1hbmRfcG93ZXJzaGVsbBgEIAEoCRI/Cg5pbnN0YWxsX3RhcmdldBgFIAEoCzInLm1lbW9oLndvcmtzcGFjZS52MS5Qb3J0YWxJbnN0YWxsVGFyZ2V0EjcKE2V4Y2hhbmdlX2V4cGlyZXNfYXQYBiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEhgKEHByb3RvY29sX3ZlcnNpb24YByABKAkSFQoNc2NvcGVfdmVyc2lvbhgIIAEoCSK7BgoaUG9ydGFsRW5yb2xsbWVudFByb2plY3Rpb24SFQoNZW5yb2xsbWVudF9pZBgBIAEoCRI4CgVzdGF0ZRgCIAEoDjIpLm1lbW9oLndvcmtzcGFjZS52MS5Qb3J0YWxFbnJvbGxtZW50U3RhdGUSEAoIcmV2aXNpb24YAyABKAMSEgoKYXR0ZW1wdF9pZBgEIAEoCRIdChVyZXNlcnZlZF93b3Jrc3BhY2VfaWQYBSABKAkSFAoMd29ya3NwYWNlX2lkGAYgASgJEjwKC293bmVyX3Njb3BlGAcgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUSOwoMc2Vzc2lvbl9tb2RlGAggASgOMiUubWVtb2gud29ya3NwYWNlLnYxLlBvcnRhbFNlc3Npb25Nb2RlEiAKGHZlcmlmaWNhdGlvbl9maW5nZXJwcmludBgJIAEoCRIQCghob3N0bmFtZRgKIAEoCRITCgtkZXZpY2VfbmFtZRgLIAEoCRIQCghwbGF0Zm9ybRgMIAEoCRIMCgRhcmNoGA0gASgJEg8KB3dvcmtkaXIYDiABKAkSFgoOY2xpZW50X3ZlcnNpb24YDyABKAkSHgoWd29ya3NwYWNlX2Rpc3BsYXlfbmFtZRgQIAEoCRIZChFpbml0aWF0b3JfZGlzcGxheRgRIAEoCRIRCgl0ZW5hbnRfaWQYEiABKAkSEwoLdGVuYW50X25hbWUYEyABKAkSIQoZZXhwZWN0ZWRfb2xkX3dvcmtzcGFjZV9pZBgUIAEoCRI3ChNleGNoYW5nZV9leHBpcmVzX2F0GBUgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3ChNhcHByb3ZhbF9leHBpcmVzX2F0GBYgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI0ChBjbGFpbV9leHBpcmVzX2F0GBcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI2ChJjb25maXJtX2V4cGlyZXNfYXQYGCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIjMKGkdldFBvcnRhbEVucm9sbG1lbnRSZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkiYQobR2V0UG9ydGFsRW5yb2xsbWVudFJlc3BvbnNlEkIKCnByb2plY3Rpb24YASABKAsyLi5tZW1vaC53b3Jrc3BhY2UudjEuUG9ydGFsRW5yb2xsbWVudFByb2plY3Rpb24i+QEKHURlY2lkZVBvcnRhbEVucm9sbG1lbnRSZXF1ZXN0EhUKDWVucm9sbG1lbnRfaWQYASABKAkSEgoKYXR0ZW1wdF9pZBgCIAEoCRIdChVyZXNlcnZlZF93b3Jrc3BhY2VfaWQYAyABKAkSPAoLb3duZXJfc2NvcGUYBCABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIQCghyZXZpc2lvbhgFIAEoAxI+CghkZWNpc2lvbhgGIAEoDjIsLm1lbW9oLndvcmtzcGFjZS52MS5Qb3J0YWxFbnJvbGxtZW50RGVjaXNpb24iZAoeRGVjaWRlUG9ydGFsRW5yb2xsbWVudFJlc3BvbnNlEkIKCnByb2plY3Rpb24YASABKAsyLi5tZW1vaC53b3Jrc3BhY2UudjEuUG9ydGFsRW5yb2xsbWVudFByb2plY3Rpb24iNgodQ2FuY2VsUG9ydGFsRW5yb2xsbWVudFJlcXVlc3QSFQoNZW5yb2xsbWVudF9pZBgBIAEoCSJkCh5DYW5jZWxQb3J0YWxFbnJvbGxtZW50UmVzcG9uc2USQgoKcHJvamVjdGlvbhgBIAEoCzIuLm1lbW9oLndvcmtzcGFjZS52MS5Qb3J0YWxFbnJvbGxtZW50UHJvamVjdGlvbiL4BAodUmVkZWVtUG9ydGFsRW5yb2xsbWVudFJlcXVlc3QSDQoFdG9rZW4YASABKAkSEgoKYXR0ZW1wdF9pZBgCIAEoCRIWCg5jb2RlX2NoYWxsZW5nZRgDIAEoCRIZChFwb2xsX3Byb29mX3NoYTI1NhgEIAEoDBI8Cgtvd25lcl9zY29wZRgFIAEoDjInLm1lbW9oLndvcmtzcGFjZS52MS5Xb3Jrc3BhY2VPd25lclNjb3BlEhAKCGhvc3RuYW1lGAYgASgJEhMKC2RldmljZV9uYW1lGAcgASgJEhYKDndvcmtzcGFjZV9uYW1lGAggASgJEg8KB3dvcmtkaXIYCSABKAkSEAoIcGxhdGZvcm0YCiABKAkSDAoEYXJjaBgLIAEoCRIWCg5jbGllbnRfdmVyc2lvbhgMIAEoCRI7CgxzZXNzaW9uX21vZGUYDSABKA4yJS5tZW1vaC53b3Jrc3BhY2UudjEuUG9ydGFsU2Vzc2lvbk1vZGUSIQoZZXhwZWN0ZWRfcmV1c2Vfc2Vzc2lvbl9pZBgOIAEoCRIhChlleHBlY3RlZF9vbGRfd29ya3NwYWNlX2lkGA8gASgJEiIKGmV4cGVjdGVkX29sZF9jcmVkZW50aWFsX2lkGBAgASgJEikKHGV4cGVjdGVkX29sZF9hY2Nlc3NfcmV2aXNpb24YESABKANIAIgBARIoChtleHBlY3RlZF9jb250ZXh0X2dlbmVyYXRpb24YEiABKANIAYgBAUIfCh1fZXhwZWN0ZWRfb2xkX2FjY2Vzc19yZXZpc2lvbkIeChxfZXhwZWN0ZWRfY29udGV4dF9nZW5lcmF0aW9uIt4CCh5SZWRlZW1Qb3J0YWxFbnJvbGxtZW50UmVzcG9uc2USFQoNZW5yb2xsbWVudF9pZBgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkSHQoVcmVzZXJ2ZWRfd29ya3NwYWNlX2lkGAMgASgJEjwKC293bmVyX3Njb3BlGAQgASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUSOwoMc2Vzc2lvbl9tb2RlGAUgASgOMiUubWVtb2gud29ya3NwYWNlLnYxLlBvcnRhbFNlc3Npb25Nb2RlEiAKGHZlcmlmaWNhdGlvbl9maW5nZXJwcmludBgGIAEoCRI3ChNhcHByb3ZhbF9leHBpcmVzX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIdChVwb2xsX2ludGVydmFsX3NlY29uZHMYCCABKAUiTAoiR2V0UG9ydGFsRW5yb2xsbWVudFByb2dyZXNzUmVxdWVzdBISCgphdHRlbXB0X2lkGAEgASgJEhIKCnBvbGxfcHJvb2YYAiABKAki0wMKI0dldFBvcnRhbEVucm9sbG1lbnRQcm9ncmVzc1Jlc3BvbnNlEjgKBXN0YXRlGAEgASgOMikubWVtb2gud29ya3NwYWNlLnYxLlBvcnRhbEVucm9sbG1lbnRTdGF0ZRIVCg1lbnJvbGxtZW50X2lkGAIgASgJEhEKCXRlbmFudF9pZBgDIAEoCRIdChVyZXNlcnZlZF93b3Jrc3BhY2VfaWQYBCABKAkSPAoLb3duZXJfc2NvcGUYBSABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRI7CgxzZXNzaW9uX21vZGUYBiABKA4yJS5tZW1vaC53b3Jrc3BhY2UudjEuUG9ydGFsU2Vzc2lvbk1vZGUSIAoYdmVyaWZpY2F0aW9uX2ZpbmdlcnByaW50GAcgASgJEjcKE2FwcHJvdmFsX2V4cGlyZXNfYXQYCCABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjQKEGNsYWltX2V4cGlyZXNfYXQYCSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEh0KFXBvbGxfaW50ZXJ2YWxfc2Vjb25kcxgKIAEoBSJOCiRDYW5jZWxQb3J0YWxFbnJvbGxtZW50QnlQcm9vZlJlcXVlc3QSEgoKYXR0ZW1wdF9pZBgBIAEoCRISCgpwb2xsX3Byb29mGAIgASgJImEKJUNhbmNlbFBvcnRhbEVucm9sbG1lbnRCeVByb29mUmVzcG9uc2USOAoFc3RhdGUYASABKA4yKS5tZW1vaC53b3Jrc3BhY2UudjEuUG9ydGFsRW5yb2xsbWVudFN0YXRlKqEBChJDb25uZWN0VG9rZW5TdGF0dXMSJAogQ09OTkVDVF9UT0tFTl9TVEFUVVNfVU5TUEVDSUZJRUQQABIgChxDT05ORUNUX1RPS0VOX1NUQVRVU19QRU5ESU5HEAESIQodQ09OTkVDVF9UT0tFTl9TVEFUVVNfUkVERUVNRUQQAhIgChxDT05ORUNUX1RPS0VOX1NUQVRVU19FWFBJUkVEEAMqpgMKFVBvcnRhbEVucm9sbG1lbnRTdGF0ZRInCiNQT1JUQUxfRU5ST0xMTUVOVF9TVEFURV9VTlNQRUNJRklFRBAAEiIKHlBPUlRBTF9FTlJPTExNRU5UX1NUQVRFX0lTU1VFRBABEi0KKVBPUlRBTF9FTlJPTExNRU5UX1NUQVRFX0FXQUlUSU5HX0FQUFJPVkFMEAISJAogUE9SVEFMX0VOUk9MTE1FTlRfU1RBVEVfQVBQUk9WRUQQAxIpCiVQT1JUQUxfRU5ST0xMTUVOVF9TVEFURV9DTEFJTUVEX0JPVU5EEAQSJAogUE9SVEFMX0VOUk9MTE1FTlRfU1RBVEVfQ09NUExFVEUQBRIiCh5QT1JUQUxfRU5ST0xMTUVOVF9TVEFURV9ERU5JRUQQBhIkCiBQT1JUQUxfRU5ST0xMTUVOVF9TVEFURV9DQU5DRUxFRBAHEiMKH1BPUlRBTF9FTlJPTExNRU5UX1NUQVRFX0VYUElSRUQQCBIrCidQT1JUQUxfRU5ST0xMTUVOVF9TVEFURV9DT05GSVJNX0VYUElSRUQQCSqEAQoRUG9ydGFsU2Vzc2lvbk1vZGUSIwofUE9SVEFMX1NFU1NJT05fTU9ERV9VTlNQRUNJRklFRBAAEiMKH1BPUlRBTF9TRVNTSU9OX01PREVfTkVXX1NFU1NJT04QARIlCiFQT1JUQUxfU0VTU0lPTl9NT0RFX1JFVVNFX1NFU1NJT04QAiqTAQoYUG9ydGFsRW5yb2xsbWVudERlY2lzaW9uEioKJlBPUlRBTF9FTlJPTExNRU5UX0RFQ0lTSU9OX1VOU1BFQ0lGSUVEEAASJgoiUE9SVEFMX0VOUk9MTE1FTlRfREVDSVNJT05fQVBQUk9WRRABEiMKH1BPUlRBTF9FTlJPTExNRU5UX0RFQ0lTSU9OX0RFTlkQAjKuDQoXV29ya3NwYWNlUGFpcmluZ1NlcnZpY2USmAEKFkNyZWF0ZVBvcnRhbEVucm9sbG1lbnQSMS5tZW1vaC53b3Jrc3BhY2UudjEuQ3JlYXRlUG9ydGFsRW5yb2xsbWVudFJlcXVlc3QaMi5tZW1vaC53b3Jrc3BhY2UudjEuQ3JlYXRlUG9ydGFsRW5yb2xsbWVudFJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKSAQoTR2V0UG9ydGFsRW5yb2xsbWVudBIuLm1lbW9oLndvcmtzcGFjZS52MS5HZXRQb3J0YWxFbnJvbGxtZW50UmVxdWVzdBovLm1lbW9oLndvcmtzcGFjZS52MS5HZXRQb3J0YWxFbnJvbGxtZW50UmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEpgBChZEZWNpZGVQb3J0YWxFbnJvbGxtZW50EjEubWVtb2gud29ya3NwYWNlLnYxLkRlY2lkZVBvcnRhbEVucm9sbG1lbnRSZXF1ZXN0GjIubWVtb2gud29ya3NwYWNlLnYxLkRlY2lkZVBvcnRhbEVucm9sbG1lbnRSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2USmAEKFkNhbmNlbFBvcnRhbEVucm9sbG1lbnQSMS5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUG9ydGFsRW5yb2xsbWVudFJlcXVlc3QaMi5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUG9ydGFsRW5yb2xsbWVudFJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKHAQoWUmVkZWVtUG9ydGFsRW5yb2xsbWVudBIxLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Qb3J0YWxFbnJvbGxtZW50UmVxdWVzdBoyLm1lbW9oLndvcmtzcGFjZS52MS5SZWRlZW1Qb3J0YWxFbnJvbGxtZW50UmVzcG9uc2UiBoq1GAIIARKWAQobR2V0UG9ydGFsRW5yb2xsbWVudFByb2dyZXNzEjYubWVtb2gud29ya3NwYWNlLnYxLkdldFBvcnRhbEVucm9sbG1lbnRQcm9ncmVzc1JlcXVlc3QaNy5tZW1vaC53b3Jrc3BhY2UudjEuR2V0UG9ydGFsRW5yb2xsbWVudFByb2dyZXNzUmVzcG9uc2UiBoq1GAIIARKcAQodQ2FuY2VsUG9ydGFsRW5yb2xsbWVudEJ5UHJvb2YSOC5tZW1vaC53b3Jrc3BhY2UudjEuQ2FuY2VsUG9ydGFsRW5yb2xsbWVudEJ5UHJvb2ZSZXF1ZXN0GjkubWVtb2gud29ya3NwYWNlLnYxLkNhbmNlbFBvcnRhbEVucm9sbG1lbnRCeVByb29mUmVzcG9uc2UiBoq1GAIIARKOAQoSQ3JlYXRlQ29ubmVjdFRva2VuEi0ubWVtb2gud29ya3NwYWNlLnYxLkNyZWF0ZUNvbm5lY3RUb2tlblJlcXVlc3QaLi5tZW1vaC53b3Jrc3BhY2UudjEuQ3JlYXRlQ29ubmVjdFRva2VuUmVzcG9uc2UiGYq1GBUIAhACGAEiDXdvcmtzcGFjZTp1c2USiwEKEEdldENvbm5lY3RTdGF0dXMSKy5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1JlcXVlc3QaLC5tZW1vaC53b3Jrc3BhY2UudjEuR2V0Q29ubmVjdFN0YXR1c1Jlc3BvbnNlIhyQAgGKtRgVCAIQAhgBIg13b3Jrc3BhY2U6dXNlEpABChlSZWRlZW1Xb3Jrc3BhY2VFbnJvbGxtZW50EjQubWVtb2gud29ya3NwYWNlLnYxLlJlZGVlbVdvcmtzcGFjZUVucm9sbG1lbnRSZXF1ZXN0GjUubWVtb2gud29ya3NwYWNlLnYxLlJlZGVlbVdvcmtzcGFjZUVucm9sbG1lbnRSZXNwb25zZSIGirUYAggBErABCh1HZXRXb3Jrc3BhY2VFbnJvbGxtZW50UmVjZWlwdBI4Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VFbnJvbGxtZW50UmVjZWlwdFJlcXVlc3QaOS5tZW1vaC53b3Jrc3BhY2UudjEuR2V0V29ya3NwYWNlRW5yb2xsbWVudFJlY2VpcHRSZXNwb25zZSIakAIBirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UaBoq1GAIIATKiBAodV29ya3NwYWNlTmF0aXZlQmluZGluZ1NlcnZpY2USpAEKGkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uEjUubWVtb2gud29ya3NwYWNlLnYxLkJpbmRXb3Jrc3BhY2VOYXRpdmVTZXNzaW9uUmVxdWVzdBo2Lm1lbW9oLndvcmtzcGFjZS52MS5CaW5kV29ya3NwYWNlTmF0aXZlU2Vzc2lvblJlc3BvbnNlIheKtRgTCAIQAiINd29ya3NwYWNlOnVzZRKkAQoZR2V0V29ya3NwYWNlTmF0aXZlQmluZGluZxI0Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVxdWVzdBo1Lm1lbW9oLndvcmtzcGFjZS52MS5HZXRXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nUmVzcG9uc2UiGpACAYq1GBMIAhACIg13b3Jrc3BhY2U6dXNlEqoBChxSZXZva2VXb3Jrc3BhY2VOYXRpdmVCaW5kaW5nEjcubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdSZXF1ZXN0GjgubWVtb2gud29ya3NwYWNlLnYxLlJldm9rZVdvcmtzcGFjZU5hdGl2ZUJpbmRpbmdSZXNwb25zZSIXirUYEwgCEAIiDXdvcmtzcGFjZTp1c2UaBoq1GAIIAUJIWkZnaXRodWIuY29tL2ZlbGluaWNzL21lbW9oL3YyL2FwaS9nZW4vZ28vbWVtb2gvd29ya3NwYWNlL3YxO3dvcmtzcGFjZXYxYgZwcm90bzM", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_workspace_v1_types]);
 
 /**
  * CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
@@ -225,6 +225,13 @@ export type RedeemWorkspaceEnrollmentRequest = Message<"memoh.workspace.v1.Redee
    * @generated from field: string attempt_id = 4;
    */
   attemptId: string;
+
+  /**
+   * Tenant TypeID (tnt_<base32>) checked before consumption. Empty for older clients.
+   *
+   * @generated from field: string expected_tenant_id = 5;
+   */
+  expectedTenantId: string;
 };
 
 /**
@@ -549,6 +556,725 @@ export const RevokeWorkspaceNativeBindingResponseSchema: GenMessage<RevokeWorksp
   messageDesc(file_memoh_workspace_v1_pairing, 13);
 
 /**
+ * @generated from message memoh.workspace.v1.CreatePortalEnrollmentRequest
+ */
+export type CreatePortalEnrollmentRequest = Message<"memoh.workspace.v1.CreatePortalEnrollmentRequest"> & {
+  /**
+   * Defaults to "Workspace", never a device identifier.
+   *
+   * @generated from field: string display_name = 1;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 2;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * Installer input only; not persisted at issuance.
+   *
+   * @generated from field: string workdir = 3;
+   */
+  workdir: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CreatePortalEnrollmentRequest.
+ * Use `create(CreatePortalEnrollmentRequestSchema)` to create a new message.
+ */
+export const CreatePortalEnrollmentRequestSchema: GenMessage<CreatePortalEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 14);
+
+/**
+ * Immutable installer metadata for checking both secret-free commands.
+ *
+ * @generated from message memoh.workspace.v1.PortalInstallTarget
+ */
+export type PortalInstallTarget = Message<"memoh.workspace.v1.PortalInstallTarget"> & {
+  /**
+   * @generated from field: string base_url = 1;
+   */
+  baseUrl: string;
+
+  /**
+   * @generated from field: string version = 2;
+   */
+  version: string;
+
+  /**
+   * @generated from field: string posix_script_sha = 3;
+   */
+  posixScriptSha: string;
+
+  /**
+   * @generated from field: string windows_script_sha = 4;
+   */
+  windowsScriptSha: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.PortalInstallTarget.
+ * Use `create(PortalInstallTargetSchema)` to create a new message.
+ */
+export const PortalInstallTargetSchema: GenMessage<PortalInstallTarget> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 15);
+
+/**
+ * @generated from message memoh.workspace.v1.CreatePortalEnrollmentResponse
+ */
+export type CreatePortalEnrollmentResponse = Message<"memoh.workspace.v1.CreatePortalEnrollmentResponse"> & {
+  /**
+   * Enrollment TypeID (wen_<base32>).
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * Returned exactly once, separately from both commands (mc_penr_<env>_<payload>).
+   *
+   * @generated from field: string token = 2;
+   */
+  token: string;
+
+  /**
+   * @generated from field: string command_posix = 3;
+   */
+  commandPosix: string;
+
+  /**
+   * @generated from field: string command_powershell = 4;
+   */
+  commandPowershell: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalInstallTarget install_target = 5;
+   */
+  installTarget?: PortalInstallTarget | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp exchange_expires_at = 6;
+   */
+  exchangeExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: string protocol_version = 7;
+   */
+  protocolVersion: string;
+
+  /**
+   * @generated from field: string scope_version = 8;
+   */
+  scopeVersion: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CreatePortalEnrollmentResponse.
+ * Use `create(CreatePortalEnrollmentResponseSchema)` to create a new message.
+ */
+export const CreatePortalEnrollmentResponseSchema: GenMessage<CreatePortalEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 16);
+
+/**
+ * Browser-only snapshot. Omit hostname, device_name and workdir on expiry or termination.
+ *
+ * @generated from message memoh.workspace.v1.PortalEnrollmentProjection
+ */
+export type PortalEnrollmentProjection = Message<"memoh.workspace.v1.PortalEnrollmentProjection"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentState state = 2;
+   */
+  state: PortalEnrollmentState;
+
+  /**
+   * @generated from field: int64 revision = 3;
+   */
+  revision: bigint;
+
+  /**
+   * Device UUID, absent before exchange.
+   *
+   * @generated from field: string attempt_id = 4;
+   */
+  attemptId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string reserved_workspace_id = 5;
+   */
+  reservedWorkspaceId: string;
+
+  /**
+   * wks_<base32>, only after binding.
+   *
+   * @generated from field: string workspace_id = 6;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 7;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalSessionMode session_mode = 8;
+   */
+  sessionMode: PortalSessionMode;
+
+  /**
+   * Read-only visual comparison aid, not a credential or proof of hardware identity.
+   *
+   * @generated from field: string verification_fingerprint = 9;
+   */
+  verificationFingerprint: string;
+
+  /**
+   * @generated from field: string hostname = 10;
+   */
+  hostname: string;
+
+  /**
+   * @generated from field: string device_name = 11;
+   */
+  deviceName: string;
+
+  /**
+   * @generated from field: string platform = 12;
+   */
+  platform: string;
+
+  /**
+   * @generated from field: string arch = 13;
+   */
+  arch: string;
+
+  /**
+   * @generated from field: string workdir = 14;
+   */
+  workdir: string;
+
+  /**
+   * @generated from field: string client_version = 15;
+   */
+  clientVersion: string;
+
+  /**
+   * @generated from field: string workspace_display_name = 16;
+   */
+  workspaceDisplayName: string;
+
+  /**
+   * @generated from field: string initiator_display = 17;
+   */
+  initiatorDisplay: string;
+
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 18;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: string tenant_name = 19;
+   */
+  tenantName: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string expected_old_workspace_id = 20;
+   */
+  expectedOldWorkspaceId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp exchange_expires_at = 21;
+   */
+  exchangeExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp approval_expires_at = 22;
+   */
+  approvalExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp claim_expires_at = 23;
+   */
+  claimExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp confirm_expires_at = 24;
+   */
+  confirmExpiresAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.PortalEnrollmentProjection.
+ * Use `create(PortalEnrollmentProjectionSchema)` to create a new message.
+ */
+export const PortalEnrollmentProjectionSchema: GenMessage<PortalEnrollmentProjection> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 17);
+
+/**
+ * @generated from message memoh.workspace.v1.GetPortalEnrollmentRequest
+ */
+export type GetPortalEnrollmentRequest = Message<"memoh.workspace.v1.GetPortalEnrollmentRequest"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetPortalEnrollmentRequest.
+ * Use `create(GetPortalEnrollmentRequestSchema)` to create a new message.
+ */
+export const GetPortalEnrollmentRequestSchema: GenMessage<GetPortalEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 18);
+
+/**
+ * @generated from message memoh.workspace.v1.GetPortalEnrollmentResponse
+ */
+export type GetPortalEnrollmentResponse = Message<"memoh.workspace.v1.GetPortalEnrollmentResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentProjection projection = 1;
+   */
+  projection?: PortalEnrollmentProjection | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetPortalEnrollmentResponse.
+ * Use `create(GetPortalEnrollmentResponseSchema)` to create a new message.
+ */
+export const GetPortalEnrollmentResponseSchema: GenMessage<GetPortalEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 19);
+
+/**
+ * @generated from message memoh.workspace.v1.DecidePortalEnrollmentRequest
+ */
+export type DecidePortalEnrollmentRequest = Message<"memoh.workspace.v1.DecidePortalEnrollmentRequest"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * UUID
+   *
+   * @generated from field: string attempt_id = 2;
+   */
+  attemptId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string reserved_workspace_id = 3;
+   */
+  reservedWorkspaceId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 4;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: int64 revision = 5;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentDecision decision = 6;
+   */
+  decision: PortalEnrollmentDecision;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.DecidePortalEnrollmentRequest.
+ * Use `create(DecidePortalEnrollmentRequestSchema)` to create a new message.
+ */
+export const DecidePortalEnrollmentRequestSchema: GenMessage<DecidePortalEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 20);
+
+/**
+ * @generated from message memoh.workspace.v1.DecidePortalEnrollmentResponse
+ */
+export type DecidePortalEnrollmentResponse = Message<"memoh.workspace.v1.DecidePortalEnrollmentResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentProjection projection = 1;
+   */
+  projection?: PortalEnrollmentProjection | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.DecidePortalEnrollmentResponse.
+ * Use `create(DecidePortalEnrollmentResponseSchema)` to create a new message.
+ */
+export const DecidePortalEnrollmentResponseSchema: GenMessage<DecidePortalEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 21);
+
+/**
+ * @generated from message memoh.workspace.v1.CancelPortalEnrollmentRequest
+ */
+export type CancelPortalEnrollmentRequest = Message<"memoh.workspace.v1.CancelPortalEnrollmentRequest"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CancelPortalEnrollmentRequest.
+ * Use `create(CancelPortalEnrollmentRequestSchema)` to create a new message.
+ */
+export const CancelPortalEnrollmentRequestSchema: GenMessage<CancelPortalEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 22);
+
+/**
+ * @generated from message memoh.workspace.v1.CancelPortalEnrollmentResponse
+ */
+export type CancelPortalEnrollmentResponse = Message<"memoh.workspace.v1.CancelPortalEnrollmentResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentProjection projection = 1;
+   */
+  projection?: PortalEnrollmentProjection | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CancelPortalEnrollmentResponse.
+ * Use `create(CancelPortalEnrollmentResponseSchema)` to create a new message.
+ */
+export const CancelPortalEnrollmentResponseSchema: GenMessage<CancelPortalEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 23);
+
+/**
+ * @generated from message memoh.workspace.v1.RedeemPortalEnrollmentRequest
+ */
+export type RedeemPortalEnrollmentRequest = Message<"memoh.workspace.v1.RedeemPortalEnrollmentRequest"> & {
+  /**
+   * mc_penr_<env>_<payload>
+   *
+   * @generated from field: string token = 1;
+   */
+  token: string;
+
+  /**
+   * Fresh nonzero UUID.
+   *
+   * @generated from field: string attempt_id = 2;
+   */
+  attemptId: string;
+
+  /**
+   * Unpadded Base64URL of SHA-256(ASCII(code_verifier)), as in PKCE S256.
+   *
+   * @generated from field: string code_challenge = 3;
+   */
+  codeChallenge: string;
+
+  /**
+   * Raw 32-byte SHA-256(ASCII(poll_proof)); independent of the verifier.
+   *
+   * @generated from field: bytes poll_proof_sha256 = 4;
+   */
+  pollProofSha256: Uint8Array;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 5;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: string hostname = 6;
+   */
+  hostname: string;
+
+  /**
+   * @generated from field: string device_name = 7;
+   */
+  deviceName: string;
+
+  /**
+   * Cannot override the issued display name or substitute the hostname.
+   *
+   * @generated from field: string workspace_name = 8;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: string workdir = 9;
+   */
+  workdir: string;
+
+  /**
+   * @generated from field: string platform = 10;
+   */
+  platform: string;
+
+  /**
+   * @generated from field: string arch = 11;
+   */
+  arch: string;
+
+  /**
+   * @generated from field: string client_version = 12;
+   */
+  clientVersion: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalSessionMode session_mode = 13;
+   */
+  sessionMode: PortalSessionMode;
+
+  /**
+   * ses_<base32>
+   *
+   * @generated from field: string expected_reuse_session_id = 14;
+   */
+  expectedReuseSessionId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string expected_old_workspace_id = 15;
+   */
+  expectedOldWorkspaceId: string;
+
+  /**
+   * wcr_<base32>
+   *
+   * @generated from field: string expected_old_credential_id = 16;
+   */
+  expectedOldCredentialId: string;
+
+  /**
+   * @generated from field: optional int64 expected_old_access_revision = 17;
+   */
+  expectedOldAccessRevision?: bigint | undefined;
+
+  /**
+   * @generated from field: optional int64 expected_context_generation = 18;
+   */
+  expectedContextGeneration?: bigint | undefined;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RedeemPortalEnrollmentRequest.
+ * Use `create(RedeemPortalEnrollmentRequestSchema)` to create a new message.
+ */
+export const RedeemPortalEnrollmentRequestSchema: GenMessage<RedeemPortalEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 24);
+
+/**
+ * @generated from message memoh.workspace.v1.RedeemPortalEnrollmentResponse
+ */
+export type RedeemPortalEnrollmentResponse = Message<"memoh.workspace.v1.RedeemPortalEnrollmentResponse"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 2;
+   */
+  tenantId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string reserved_workspace_id = 3;
+   */
+  reservedWorkspaceId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 4;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalSessionMode session_mode = 5;
+   */
+  sessionMode: PortalSessionMode;
+
+  /**
+   * @generated from field: string verification_fingerprint = 6;
+   */
+  verificationFingerprint: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp approval_expires_at = 7;
+   */
+  approvalExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: int32 poll_interval_seconds = 8;
+   */
+  pollIntervalSeconds: number;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.RedeemPortalEnrollmentResponse.
+ * Use `create(RedeemPortalEnrollmentResponseSchema)` to create a new message.
+ */
+export const RedeemPortalEnrollmentResponseSchema: GenMessage<RedeemPortalEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 25);
+
+/**
+ * @generated from message memoh.workspace.v1.GetPortalEnrollmentProgressRequest
+ */
+export type GetPortalEnrollmentProgressRequest = Message<"memoh.workspace.v1.GetPortalEnrollmentProgressRequest"> & {
+  /**
+   * UUID
+   *
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * Original 43-character Base64URL secret.
+   *
+   * @generated from field: string poll_proof = 2;
+   */
+  pollProof: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetPortalEnrollmentProgressRequest.
+ * Use `create(GetPortalEnrollmentProgressRequestSchema)` to create a new message.
+ */
+export const GetPortalEnrollmentProgressRequestSchema: GenMessage<GetPortalEnrollmentProgressRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 26);
+
+/**
+ * @generated from message memoh.workspace.v1.GetPortalEnrollmentProgressResponse
+ */
+export type GetPortalEnrollmentProgressResponse = Message<"memoh.workspace.v1.GetPortalEnrollmentProgressResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentState state = 1;
+   */
+  state: PortalEnrollmentState;
+
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 2;
+   */
+  enrollmentId: string;
+
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 3;
+   */
+  tenantId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string reserved_workspace_id = 4;
+   */
+  reservedWorkspaceId: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 5;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: memoh.workspace.v1.PortalSessionMode session_mode = 6;
+   */
+  sessionMode: PortalSessionMode;
+
+  /**
+   * @generated from field: string verification_fingerprint = 7;
+   */
+  verificationFingerprint: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp approval_expires_at = 8;
+   */
+  approvalExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp claim_expires_at = 9;
+   */
+  claimExpiresAt?: Timestamp | undefined;
+
+  /**
+   * @generated from field: int32 poll_interval_seconds = 10;
+   */
+  pollIntervalSeconds: number;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.GetPortalEnrollmentProgressResponse.
+ * Use `create(GetPortalEnrollmentProgressResponseSchema)` to create a new message.
+ */
+export const GetPortalEnrollmentProgressResponseSchema: GenMessage<GetPortalEnrollmentProgressResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 27);
+
+/**
+ * @generated from message memoh.workspace.v1.CancelPortalEnrollmentByProofRequest
+ */
+export type CancelPortalEnrollmentByProofRequest = Message<"memoh.workspace.v1.CancelPortalEnrollmentByProofRequest"> & {
+  /**
+   * UUID
+   *
+   * @generated from field: string attempt_id = 1;
+   */
+  attemptId: string;
+
+  /**
+   * Original 43-character Base64URL secret.
+   *
+   * @generated from field: string poll_proof = 2;
+   */
+  pollProof: string;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CancelPortalEnrollmentByProofRequest.
+ * Use `create(CancelPortalEnrollmentByProofRequestSchema)` to create a new message.
+ */
+export const CancelPortalEnrollmentByProofRequestSchema: GenMessage<CancelPortalEnrollmentByProofRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 28);
+
+/**
+ * @generated from message memoh.workspace.v1.CancelPortalEnrollmentByProofResponse
+ */
+export type CancelPortalEnrollmentByProofResponse = Message<"memoh.workspace.v1.CancelPortalEnrollmentByProofResponse"> & {
+  /**
+   * @generated from field: memoh.workspace.v1.PortalEnrollmentState state = 1;
+   */
+  state: PortalEnrollmentState;
+};
+
+/**
+ * Describes the message memoh.workspace.v1.CancelPortalEnrollmentByProofResponse.
+ * Use `create(CancelPortalEnrollmentByProofResponseSchema)` to create a new message.
+ */
+export const CancelPortalEnrollmentByProofResponseSchema: GenMessage<CancelPortalEnrollmentByProofResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_workspace_v1_pairing, 29);
+
+/**
  * ConnectTokenStatus represents the lifecycle state of a one-time enrollment token.
  *
  * @generated from enum memoh.workspace.v1.ConnectTokenStatus
@@ -582,11 +1308,196 @@ export const ConnectTokenStatusSchema: GenEnum<ConnectTokenStatus> = /*@__PURE__
   enumDesc(file_memoh_workspace_v1_pairing, 0);
 
 /**
+ * ISSUED precedes the device snapshot. Terminal states never return to ISSUED.
+ *
+ * @generated from enum memoh.workspace.v1.PortalEnrollmentState
+ */
+export enum PortalEnrollmentState {
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_ISSUED = 1;
+   */
+  ISSUED = 1,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL = 2;
+   */
+  AWAITING_APPROVAL = 2,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_APPROVED = 3;
+   */
+  APPROVED = 3,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND = 4;
+   */
+  CLAIMED_BOUND = 4,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_COMPLETE = 5;
+   */
+  COMPLETE = 5,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_DENIED = 6;
+   */
+  DENIED = 6,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_CANCELED = 7;
+   */
+  CANCELED = 7,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_EXPIRED = 8;
+   */
+  EXPIRED = 8,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED = 9;
+   */
+  CONFIRM_EXPIRED = 9,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.PortalEnrollmentState.
+ */
+export const PortalEnrollmentStateSchema: GenEnum<PortalEnrollmentState> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_pairing, 1);
+
+/**
+ * @generated from enum memoh.workspace.v1.PortalSessionMode
+ */
+export enum PortalSessionMode {
+  /**
+   * @generated from enum value: PORTAL_SESSION_MODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PORTAL_SESSION_MODE_NEW_SESSION = 1;
+   */
+  NEW_SESSION = 1,
+
+  /**
+   * @generated from enum value: PORTAL_SESSION_MODE_REUSE_SESSION = 2;
+   */
+  REUSE_SESSION = 2,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.PortalSessionMode.
+ */
+export const PortalSessionModeSchema: GenEnum<PortalSessionMode> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_pairing, 2);
+
+/**
+ * @generated from enum memoh.workspace.v1.PortalEnrollmentDecision
+ */
+export enum PortalEnrollmentDecision {
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_DECISION_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_DECISION_APPROVE = 1;
+   */
+  APPROVE = 1,
+
+  /**
+   * @generated from enum value: PORTAL_ENROLLMENT_DECISION_DENY = 2;
+   */
+  DENY = 2,
+}
+
+/**
+ * Describes the enum memoh.workspace.v1.PortalEnrollmentDecision.
+ */
+export const PortalEnrollmentDecisionSchema: GenEnum<PortalEnrollmentDecision> = /*@__PURE__*/
+  enumDesc(file_memoh_workspace_v1_pairing, 3);
+
+/**
  * WorkspacePairingService coordinates registration using a single-use token.
  *
  * @generated from service memoh.workspace.v1.WorkspacePairingService
  */
 export const WorkspacePairingService: GenService<{
+  /**
+   * Require a live browser session and additional workspace:manage for tenant ownership.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CreatePortalEnrollment
+   */
+  createPortalEnrollment: {
+    methodKind: "unary";
+    input: typeof CreatePortalEnrollmentRequestSchema;
+    output: typeof CreatePortalEnrollmentResponseSchema;
+  },
+  /**
+   * Only the initiating actor in the original browser session and tenant may read this.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollment
+   */
+  getPortalEnrollment: {
+    methodKind: "unary";
+    input: typeof GetPortalEnrollmentRequestSchema;
+    output: typeof GetPortalEnrollmentResponseSchema;
+  },
+  /**
+   * Decide the exact snapshot displayed in the initiating browser.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.DecidePortalEnrollment
+   */
+  decidePortalEnrollment: {
+    methodKind: "unary";
+    input: typeof DecidePortalEnrollmentRequestSchema;
+    output: typeof DecidePortalEnrollmentResponseSchema;
+  },
+  /**
+   * Cancel before claim from the initiating browser session only.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollment
+   */
+  cancelPortalEnrollment: {
+    methodKind: "unary";
+    input: typeof CancelPortalEnrollmentRequestSchema;
+    output: typeof CancelPortalEnrollmentResponseSchema;
+  },
+  /**
+   * Anonymous exchange only. Reserve an ID without registering a workspace.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.RedeemPortalEnrollment
+   */
+  redeemPortalEnrollment: {
+    methodKind: "unary";
+    input: typeof RedeemPortalEnrollmentRequestSchema;
+    output: typeof RedeemPortalEnrollmentResponseSchema;
+  },
+  /**
+   * Recover a lost exchange response without replaying the token. Keep proof out of URLs.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollmentProgress
+   */
+  getPortalEnrollmentProgress: {
+    methodKind: "unary";
+    input: typeof GetPortalEnrollmentProgressRequestSchema;
+    output: typeof GetPortalEnrollmentProgressResponseSchema;
+  },
+  /**
+   * A polling proof can cancel only while awaiting approval.
+   *
+   * @generated from rpc memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollmentByProof
+   */
+  cancelPortalEnrollmentByProof: {
+    methodKind: "unary";
+    input: typeof CancelPortalEnrollmentByProofRequestSchema;
+    output: typeof CancelPortalEnrollmentByProofResponseSchema;
+  },
   /**
    * Issue a short-lived single-use enrollment token alongside secret-free npm setup commands.
    *

@@ -212,9 +212,8 @@ type WorkspaceStatusResponse struct {
 	Ready                bool   `json:"ready"`
 	SessionID            string `json:"session_id,omitempty"`
 	Revision             int64  `json:"revision"`
-	// PendingReplace* carry non-secret CAS identifiers for an unmigrated previous
-	// workspace binding on the same server/session after setup replacement so
-	// subsequent bind-session or login --bind-workspace can confirm and migrate it.
+	// PendingReplace* identify the previous binding for a compare-and-swap
+	// migration on the same server and native session.
 	PendingReplaceWorkspaceID  string `json:"pending_replace_workspace_id,omitempty"`
 	PendingReplaceCredentialID string `json:"pending_replace_credential_id,omitempty"`
 	PendingReplaceLinkTenantID string `json:"pending_replace_link_tenant_id,omitempty"`

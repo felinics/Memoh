@@ -192,6 +192,49 @@ func (q *Queries) CreateNativeSession(ctx context.Context, db DBTX, arg CreateNa
 	return i, err
 }
 
+const deleteNativePendingConfirmation = `-- name: DeleteNativePendingConfirmation :one
+DELETE FROM public.iam_native_session_pending_confirmations
+WHERE session_id = $1 AND user_id = $2
+  AND enrollment_id = $3
+RETURNING session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id,
+          confirm_expires_at, created_at, (confirm_expires_at > clock_timestamp())::boolean AS live
+`
+
+type DeleteNativePendingConfirmationParams struct {
+	SessionID    uuid.UUID
+	UserID       uuid.UUID
+	EnrollmentID uuid.UUID
+}
+
+type DeleteNativePendingConfirmationRow struct {
+	SessionID             uuid.UUID
+	UserID                uuid.UUID
+	LinkTenantID          uuid.UUID
+	EnrollmentID          uuid.UUID
+	WorkspaceID           uuid.UUID
+	WorkspaceCredentialID uuid.UUID
+	ConfirmExpiresAt      time.Time
+	CreatedAt             time.Time
+	Live                  bool
+}
+
+func (q *Queries) DeleteNativePendingConfirmation(ctx context.Context, db DBTX, arg DeleteNativePendingConfirmationParams) (DeleteNativePendingConfirmationRow, error) {
+	row := db.QueryRow(ctx, deleteNativePendingConfirmation, arg.SessionID, arg.UserID, arg.EnrollmentID)
+	var i DeleteNativePendingConfirmationRow
+	err := row.Scan(
+		&i.SessionID,
+		&i.UserID,
+		&i.LinkTenantID,
+		&i.EnrollmentID,
+		&i.WorkspaceID,
+		&i.WorkspaceCredentialID,
+		&i.ConfirmExpiresAt,
+		&i.CreatedAt,
+		&i.Live,
+	)
+	return i, err
+}
+
 const deleteNativeTicketsBySession = `-- name: DeleteNativeTicketsBySession :execrows
 DELETE FROM public.iam_native_tickets
 WHERE session_id = $1
@@ -254,6 +297,57 @@ func (q *Queries) DenyNativeAuthorization(ctx context.Context, db DBTX, arg Deny
 	return result.RowsAffected(), nil
 }
 
+const getEnrollmentBrowserSession = `-- name: GetEnrollmentBrowserSession :one
+SELECT s.id, s.user_id, s.created_at, s.expires_at, s.absolute_expires_at, u.status AS user_status,
+       u.credentials_revoked_at
+FROM public.iam_sessions AS s
+JOIN public.iam_users AS u ON u.id = s.user_id
+WHERE s.id = $1 AND s.user_id = $2
+  AND s.session_source = 'browser' AND s.active_tenant_id IS NULL AND s.revoked_at IS NULL
+  AND s.expires_at > clock_timestamp() AND s.absolute_expires_at > clock_timestamp()
+`
+
+type GetEnrollmentBrowserSessionParams struct {
+	SessionID uuid.UUID
+	UserID    uuid.UUID
+}
+
+type GetEnrollmentBrowserSessionRow struct {
+	ID                   uuid.UUID
+	UserID               uuid.UUID
+	CreatedAt            time.Time
+	ExpiresAt            time.Time
+	AbsoluteExpiresAt    time.Time
+	UserStatus           string
+	CredentialsRevokedAt *time.Time
+}
+
+func (q *Queries) GetEnrollmentBrowserSession(ctx context.Context, db DBTX, arg GetEnrollmentBrowserSessionParams) (GetEnrollmentBrowserSessionRow, error) {
+	row := db.QueryRow(ctx, getEnrollmentBrowserSession, arg.SessionID, arg.UserID)
+	var i GetEnrollmentBrowserSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.AbsoluteExpiresAt,
+		&i.UserStatus,
+		&i.CredentialsRevokedAt,
+	)
+	return i, err
+}
+
+const getEnrollmentClaimTime = `-- name: GetEnrollmentClaimTime :one
+SELECT clock_timestamp()::timestamptz AS claimed_at
+`
+
+func (q *Queries) GetEnrollmentClaimTime(ctx context.Context, db DBTX) (time.Time, error) {
+	row := db.QueryRow(ctx, getEnrollmentClaimTime)
+	var claimed_at time.Time
+	err := row.Scan(&claimed_at)
+	return claimed_at, err
+}
+
 const getNativeAuthorizationByHash = `-- name: GetNativeAuthorizationByHash :one
 SELECT id, device_code_sha256, user_code_normalized, client_name, verifier_challenge_sha256,
        status, approved_user_id, approved_tenant_id, poll_interval_seconds, last_polled_at,
@@ -283,6 +377,43 @@ func (q *Queries) GetNativeAuthorizationByHash(ctx context.Context, db DBTX, dev
 		&i.UserAgentSummary,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getNativePendingConfirmation = `-- name: GetNativePendingConfirmation :one
+SELECT session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id,
+       confirm_expires_at, created_at, (confirm_expires_at > clock_timestamp())::boolean AS live
+FROM public.iam_native_session_pending_confirmations
+WHERE session_id = $1
+`
+
+type GetNativePendingConfirmationRow struct {
+	SessionID             uuid.UUID
+	UserID                uuid.UUID
+	LinkTenantID          uuid.UUID
+	EnrollmentID          uuid.UUID
+	WorkspaceID           uuid.UUID
+	WorkspaceCredentialID uuid.UUID
+	ConfirmExpiresAt      time.Time
+	CreatedAt             time.Time
+	Live                  bool
+}
+
+// The parent session lock serializes writes. No UPDATE privilege on the companion table.
+func (q *Queries) GetNativePendingConfirmation(ctx context.Context, db DBTX, sessionID uuid.UUID) (GetNativePendingConfirmationRow, error) {
+	row := db.QueryRow(ctx, getNativePendingConfirmation, sessionID)
+	var i GetNativePendingConfirmationRow
+	err := row.Scan(
+		&i.SessionID,
+		&i.UserID,
+		&i.LinkTenantID,
+		&i.EnrollmentID,
+		&i.WorkspaceID,
+		&i.WorkspaceCredentialID,
+		&i.ConfirmExpiresAt,
+		&i.CreatedAt,
+		&i.Live,
 	)
 	return i, err
 }
@@ -366,6 +497,36 @@ func (q *Queries) GetPendingNativeAuthorization(ctx context.Context, db DBTX, ar
 	return i, err
 }
 
+const insertNativePendingConfirmation = `-- name: InsertNativePendingConfirmation :exec
+INSERT INTO public.iam_native_session_pending_confirmations (
+    session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id, confirm_expires_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertNativePendingConfirmationParams struct {
+	SessionID             uuid.UUID
+	UserID                uuid.UUID
+	LinkTenantID          uuid.UUID
+	EnrollmentID          uuid.UUID
+	WorkspaceID           uuid.UUID
+	WorkspaceCredentialID uuid.UUID
+	ConfirmExpiresAt      time.Time
+}
+
+// Insert only for a newly created native session, never a reused grant.
+func (q *Queries) InsertNativePendingConfirmation(ctx context.Context, db DBTX, arg InsertNativePendingConfirmationParams) error {
+	_, err := db.Exec(ctx, insertNativePendingConfirmation,
+		arg.SessionID,
+		arg.UserID,
+		arg.LinkTenantID,
+		arg.EnrollmentID,
+		arg.WorkspaceID,
+		arg.WorkspaceCredentialID,
+		arg.ConfirmExpiresAt,
+	)
+	return err
+}
+
 const insertNativeTicket = `-- name: InsertNativeTicket :exec
 INSERT INTO public.iam_native_tickets (
     id, token_sha256, session_id, user_id, tenant_id, audience,
@@ -405,6 +566,47 @@ func (q *Queries) InsertNativeTicket(ctx context.Context, db DBTX, arg InsertNat
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listExpiredNativePendingConfirmations = `-- name: ListExpiredNativePendingConfirmations :many
+SELECT session_id, user_id, link_tenant_id, enrollment_id, confirm_expires_at
+FROM public.iam_native_session_pending_confirmations
+WHERE confirm_expires_at <= (SELECT clock_timestamp())
+ORDER BY confirm_expires_at, session_id LIMIT 50
+`
+
+type ListExpiredNativePendingConfirmationsRow struct {
+	SessionID        uuid.UUID
+	UserID           uuid.UUID
+	LinkTenantID     uuid.UUID
+	EnrollmentID     uuid.UUID
+	ConfirmExpiresAt time.Time
+}
+
+func (q *Queries) ListExpiredNativePendingConfirmations(ctx context.Context, db DBTX) ([]ListExpiredNativePendingConfirmationsRow, error) {
+	rows, err := db.Query(ctx, listExpiredNativePendingConfirmations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredNativePendingConfirmationsRow{}
+	for rows.Next() {
+		var i ListExpiredNativePendingConfirmationsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.UserID,
+			&i.LinkTenantID,
+			&i.EnrollmentID,
+			&i.ConfirmExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listNativeSessionAuthSnapshots = `-- name: ListNativeSessionAuthSnapshots :many
@@ -455,6 +657,67 @@ func (q *Queries) ListNativeSessionAuthSnapshots(ctx context.Context, db DBTX, a
 			&i.LinkTenantID,
 			&i.UserStatus,
 			&i.Role,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockEnrollmentSessions = `-- name: LockEnrollmentSessions :many
+SELECT id, user_id, session_source, active_tenant_id, link_tenant_id, context_generation,
+       created_at, expires_at, absolute_expires_at, revoked_at, token_sha256
+FROM public.iam_sessions
+WHERE user_id = $1 AND id = ANY($2::uuid[])
+ORDER BY id LIMIT 2
+FOR UPDATE
+`
+
+type LockEnrollmentSessionsParams struct {
+	UserID     uuid.UUID
+	SessionIds []uuid.UUID
+}
+
+type LockEnrollmentSessionsRow struct {
+	ID                uuid.UUID
+	UserID            uuid.UUID
+	SessionSource     string
+	ActiveTenantID    *uuid.UUID
+	LinkTenantID      *uuid.UUID
+	ContextGeneration int64
+	CreatedAt         time.Time
+	ExpiresAt         time.Time
+	AbsoluteExpiresAt time.Time
+	RevokedAt         *time.Time
+	TokenSha256       []byte
+}
+
+// User lock first; the caller must verify all requested sessions and deadlines after locking.
+func (q *Queries) LockEnrollmentSessions(ctx context.Context, db DBTX, arg LockEnrollmentSessionsParams) ([]LockEnrollmentSessionsRow, error) {
+	rows, err := db.Query(ctx, lockEnrollmentSessions, arg.UserID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockEnrollmentSessionsRow{}
+	for rows.Next() {
+		var i LockEnrollmentSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.SessionSource,
+			&i.ActiveTenantID,
+			&i.LinkTenantID,
+			&i.ContextGeneration,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+			&i.AbsoluteExpiresAt,
+			&i.RevokedAt,
+			&i.TokenSha256,
 		); err != nil {
 			return nil, err
 		}
@@ -617,6 +880,36 @@ func (q *Queries) LockPendingNativeAuthorization(ctx context.Context, db DBTX, a
 	return i, err
 }
 
+const lockUnconfirmedNativeSession = `-- name: LockUnconfirmedNativeSession :one
+SELECT id, user_id, link_tenant_id, revoked_at FROM public.iam_sessions
+WHERE id = $1 AND user_id = $2 AND session_source = 'native'
+FOR UPDATE SKIP LOCKED
+`
+
+type LockUnconfirmedNativeSessionParams struct {
+	SessionID uuid.UUID
+	UserID    uuid.UUID
+}
+
+type LockUnconfirmedNativeSessionRow struct {
+	ID           uuid.UUID
+	UserID       uuid.UUID
+	LinkTenantID *uuid.UUID
+	RevokedAt    *time.Time
+}
+
+func (q *Queries) LockUnconfirmedNativeSession(ctx context.Context, db DBTX, arg LockUnconfirmedNativeSessionParams) (LockUnconfirmedNativeSessionRow, error) {
+	row := db.QueryRow(ctx, lockUnconfirmedNativeSession, arg.SessionID, arg.UserID)
+	var i LockUnconfirmedNativeSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.LinkTenantID,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
 const purgeExpiredNativeAuthorizations = `-- name: PurgeExpiredNativeAuthorizations :execrows
 DELETE FROM public.iam_native_authorizations
 WHERE id IN (
@@ -683,23 +976,30 @@ func (q *Queries) RecordNativeAuthorizationPoll(ctx context.Context, db DBTX, ar
 const resolveNativeRootGrant = `-- name: ResolveNativeRootGrant :one
 SELECT s.id, s.user_id, s.active_tenant_id, s.link_tenant_id, s.context_generation,
        s.expires_at, s.absolute_expires_at, s.revoked_at,
-       u.status AS user_status
+       u.status AS user_status, p.enrollment_id AS pending_enrollment_id,
+       p.workspace_credential_id AS pending_workspace_credential_id, p.confirm_expires_at,
+       (p.session_id IS NOT NULL AND p.confirm_expires_at <= clock_timestamp())::boolean AS confirmation_expired
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
+LEFT JOIN public.iam_native_session_pending_confirmations AS p ON p.session_id = s.id
 WHERE s.token_sha256 = $1
   AND s.session_source = 'native'
 `
 
 type ResolveNativeRootGrantRow struct {
-	ID                uuid.UUID
-	UserID            uuid.UUID
-	ActiveTenantID    *uuid.UUID
-	LinkTenantID      *uuid.UUID
-	ContextGeneration int64
-	ExpiresAt         time.Time
-	AbsoluteExpiresAt time.Time
-	RevokedAt         *time.Time
-	UserStatus        string
+	ID                           uuid.UUID
+	UserID                       uuid.UUID
+	ActiveTenantID               *uuid.UUID
+	LinkTenantID                 *uuid.UUID
+	ContextGeneration            int64
+	ExpiresAt                    time.Time
+	AbsoluteExpiresAt            time.Time
+	RevokedAt                    *time.Time
+	UserStatus                   string
+	PendingEnrollmentID          *uuid.UUID
+	PendingWorkspaceCredentialID *uuid.UUID
+	ConfirmExpiresAt             *time.Time
+	ConfirmationExpired          bool
 }
 
 func (q *Queries) ResolveNativeRootGrant(ctx context.Context, db DBTX, tokenSha256 []byte) (ResolveNativeRootGrantRow, error) {
@@ -715,6 +1015,10 @@ func (q *Queries) ResolveNativeRootGrant(ctx context.Context, db DBTX, tokenSha2
 		&i.AbsoluteExpiresAt,
 		&i.RevokedAt,
 		&i.UserStatus,
+		&i.PendingEnrollmentID,
+		&i.PendingWorkspaceCredentialID,
+		&i.ConfirmExpiresAt,
+		&i.ConfirmationExpired,
 	)
 	return i, err
 }
@@ -726,11 +1030,15 @@ SELECT t.id, t.session_id, t.user_id, t.tenant_id, t.audience, t.context_generat
        s.context_generation AS session_context_generation,
        s.expires_at AS session_expires_at, s.absolute_expires_at AS session_absolute_expires_at,
        s.revoked_at AS session_revoked_at,
-       u.status AS user_status
+       u.status AS user_status,
+       (p.session_id IS NOT NULL AND p.confirm_expires_at <= clock_timestamp())::boolean AS confirmation_expired
 FROM public.iam_native_tickets AS t
 JOIN public.iam_sessions AS s ON s.id = t.session_id
 JOIN public.iam_users AS u ON u.id = t.user_id
+LEFT JOIN public.iam_native_session_pending_confirmations AS p ON p.session_id = s.id
 WHERE t.token_sha256 = $1
+  AND (p.session_id IS NULL OR (t.audience = 'LINK' AND t.workspace_credential_id = p.workspace_credential_id
+       AND t.tenant_id = p.link_tenant_id AND t.user_id = p.user_id))
   AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
   AND t.token_sha256 = (SELECT decode(NULLIF(current_setting('app.native_ticket_sha256', true), ''), 'hex'))
 `
@@ -752,6 +1060,7 @@ type ResolveNativeTicketByHashRow struct {
 	SessionAbsoluteExpiresAt time.Time
 	SessionRevokedAt         *time.Time
 	UserStatus               string
+	ConfirmationExpired      bool
 }
 
 func (q *Queries) ResolveNativeTicketByHash(ctx context.Context, db DBTX, tokenSha256 []byte) (ResolveNativeTicketByHashRow, error) {
@@ -774,6 +1083,7 @@ func (q *Queries) ResolveNativeTicketByHash(ctx context.Context, db DBTX, tokenS
 		&i.SessionAbsoluteExpiresAt,
 		&i.SessionRevokedAt,
 		&i.UserStatus,
+		&i.ConfirmationExpired,
 	)
 	return i, err
 }

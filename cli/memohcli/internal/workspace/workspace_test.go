@@ -48,11 +48,11 @@ func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := buf.String()
-	want := "Run this command on the target machine:\n\n" +
+	want := "Run this command on a machine already signed in to this server and team:\n\n" +
 		cmd + "\n\n" +
 		"When prompted, paste this one-time connection code:\n\n" +
 		code + "\n\n" +
-		"After registration, sign in on the target machine and approve native session binding to bring the workspace online.\n" +
+		"Confirm the account and team in the terminal before setup uses the code.\n" +
 		"Expires at: " + expires + "\n" +
 		"Do not share the code or paste it into a command.\n"
 	if out != want {
@@ -64,6 +64,19 @@ func TestPrintInteractiveConnectSeparatesCommandAndCode(t *testing.T) {
 	for line := range strings.Lines(out) {
 		if strings.Contains(line, "install.sh") && strings.Contains(line, code) {
 			t.Fatalf("command and code must never share a line: %q", line)
+		}
+	}
+}
+
+func TestPortalCodeIsNeverPrintedByLegacyConnect(t *testing.T) {
+	t.Parallel()
+	for _, value := range []string{"mc_penr_live_secret", "mc_enr_live_MC_PENR_test_secret"} {
+		var buf bytes.Buffer
+		if err := printSetupToken(&buf, value); err == nil || buf.Len() != 0 || strings.Contains(err.Error(), value) {
+			t.Fatal("legacy setup must reject a portal code without echoing it")
+		}
+		if sanitizePromptField(value) != "[hidden]" {
+			t.Fatal("binding prompt exposed a secret")
 		}
 	}
 }

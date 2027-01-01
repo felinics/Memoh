@@ -27,6 +27,54 @@ const (
 	NativeLoginPollApproved NativeLoginPollStatus = "APPROVED"
 )
 
+// EnrollmentClaim contains a single-use proof, never a poll secret or device description.
+type EnrollmentClaim struct {
+	// TenantID fixes the tenant selected at issuance.
+	TenantID TenantID
+	// EnrollmentID identifies the original enrollment.
+	EnrollmentID uuid.UUID
+	// AttemptID identifies the approved redemption attempt.
+	AttemptID uuid.UUID
+	// CodeVerifier is the single-use PKCE proof and must not be logged.
+	CodeVerifier string
+	// ClientIP is used only for request throttling.
+	ClientIP string
+}
+
+// EnrollmentReceipt identifies the committed workspace binding without grant material.
+type EnrollmentReceipt struct {
+	// SessionID identifies the new or reused native session.
+	SessionID SessionID
+	// UserID is the original approver and native session owner.
+	UserID UserID
+	// TenantID identifies the approved tenant.
+	TenantID TenantID
+	// ContextGeneration fences subsequent ticket requests.
+	ContextGeneration int64
+	// WorkspaceID identifies the registered workspace.
+	WorkspaceID uuid.UUID
+	// CredentialID identifies the exact Link binding required for confirmation.
+	CredentialID uuid.UUID
+	// WorkspaceName is the approved display name.
+	WorkspaceName string
+	// OwnerScope records whether the workspace is personal or shared.
+	OwnerScope string
+	// AccessRevision fences subsequent binding replacements.
+	AccessRevision int64
+	// ConfirmExpiresAt is the exclusive database confirmation deadline.
+	ConfirmExpiresAt time.Time
+}
+
+// NewEnrollmentReceipt returns the new root once, after the binding transaction commits.
+type NewEnrollmentReceipt struct {
+	// EnrollmentReceipt contains the registration and binding facts.
+	EnrollmentReceipt
+	// RootGrant is restricted until the exact binding is confirmed.
+	RootGrant string
+	// ExpiresAt is the native session expiry, not the confirmation deadline.
+	ExpiresAt time.Time
+}
+
 // NativeTicketAudience identifies the strict target service plane for a short-lived native session ticket.
 type NativeTicketAudience string
 

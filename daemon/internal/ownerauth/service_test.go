@@ -1067,7 +1067,7 @@ func TestOwnerInstanceLockExclusionAndRelease(t *testing.T) {
 
 func TestBindLinkStatusLocalWorkspaceTombstonesAndReadStateSummary(t *testing.T) {
 	serviceDir := newTestServiceDir(t)
-	clk := newFakeClock(time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC))
+	clk := newFakeClock(time.Now().UTC())
 
 	// ReadStateSummary must remain strictly read-only when owner dir does not exist yet.
 	if sum, found, err := ReadStateSummary(serviceDir); err != nil || found || sum.LinkMigrated {

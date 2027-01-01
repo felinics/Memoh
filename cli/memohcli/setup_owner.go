@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -16,18 +14,12 @@ import (
 
 	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/cli/clikit"
-	"github.com/felinics/memoh/v2/cli/memohcli/internal/auth"
 	"github.com/felinics/memoh/v2/cli/memohcli/internal/workspace"
 	"github.com/felinics/memoh/v2/cli/memohcli/ownercontract"
 	"github.com/felinics/memoh/v2/cli/memohcli/runtime"
 )
 
 const (
-	// PromptLoginAndBind asks the user to sign in with a personal account and bind the local workspace.
-	PromptLoginAndBind = "login_and_bind"
-	// PromptBindExisting asks the user to bind the local workspace to the already signed-in owner session.
-	PromptBindExisting = "bind_existing"
-
 	// OwnerStatusSignedIn reports an active personal owner session on the local daemon.
 	OwnerStatusSignedIn = "signed_in"
 	// OwnerStatusNotSignedIn reports no active personal owner session on the local daemon.
@@ -48,22 +40,12 @@ const (
 	// BindingStatusFailed reports that binding failed before remote binding could complete.
 	BindingStatusFailed = "failed"
 
-	// SetupOwnerReasonDeclined indicates the user explicitly declined the confirmation prompt.
-	SetupOwnerReasonDeclined = "declined"
-	// SetupOwnerReasonEOF indicates the confirmation terminal reached EOF before a decision.
-	SetupOwnerReasonEOF = "eof"
-	// SetupOwnerReasonInvalidInput indicates confirmation attempts were exhausted without a valid yes/no answer.
-	SetupOwnerReasonInvalidInput = "invalid_input"
-	// SetupOwnerReasonTTYError indicates the confirmation prompt failed to interact with a controlling terminal.
-	SetupOwnerReasonTTYError = "tty_error"
 	// SetupOwnerReasonCanceled indicates the operation was canceled or interrupted.
 	SetupOwnerReasonCanceled = "canceled"
-	// SetupOwnerReasonTimeout indicates device authorization or a daemon call timed out.
+	// SetupOwnerReasonTimeout indicates that a daemon call timed out.
 	SetupOwnerReasonTimeout = "timeout"
-	// SetupOwnerReasonDenied indicates the user denied browser device authorization.
-	SetupOwnerReasonDenied = "denied"
-	// SetupOwnerReasonExpired indicates the device authorization code expired on the server.
-	SetupOwnerReasonExpired = "expired"
+	// SetupOwnerReasonInactive indicates there is no active session to reuse.
+	SetupOwnerReasonInactive = "inactive"
 	// SetupOwnerReasonTeamMismatch indicates the signed-in session's active team differs from the target workspace tenant.
 	SetupOwnerReasonTeamMismatch = "team_mismatch"
 	// SetupOwnerReasonPermissionDenied indicates the signed-in account lacks permission to bind the target workspace.
@@ -88,25 +70,13 @@ const (
 	SetupOwnerReasonTargetMismatch = "target_mismatch"
 	// SetupOwnerReasonDaemonUnavailable indicates the local owner daemon IPC endpoint could not be reached.
 	SetupOwnerReasonDaemonUnavailable = "daemon_unavailable"
-	// SetupOwnerReasonInvalidVerificationURL indicates the daemon returned unsafe or malformed browser verification URLs.
-	SetupOwnerReasonInvalidVerificationURL = "invalid_verification_url"
 	// SetupOwnerReasonRevisionMismatch indicates the owner daemon auth revision changed concurrently before binding.
 	SetupOwnerReasonRevisionMismatch = "revision_mismatch"
 	// SetupOwnerReasonBindFailed indicates workspace binding failed before reaching a confirmed state.
 	SetupOwnerReasonBindFailed = "bind_failed"
-	// SetupOwnerReasonLoginFailed indicates native owner login failed unexpectedly.
-	SetupOwnerReasonLoginFailed = "login_failed"
 
-	maxSetupClientNameLen   = 120
-	maxSetupVerifyURLLen    = 2048
-	maxSetupUserCodeLen     = 64
 	maxSetupIdentifierLen   = 128
-	verifyModeQueryParam    = "mode"
-	verifyModeNativeValue   = "native"
-	verifyUserCodeParam     = "user_code"
 	defaultSetupHTTPTimeout = time.Minute
-	setupOwnerScopeUser     = "user"
-	setupOwnerScopeTenant   = "tenant"
 )
 
 // ErrConfirmationInvalidInput indicates confirmation input failed validation
@@ -115,6 +85,7 @@ var ErrConfirmationInvalidInput = errors.New("confirmation input invalid")
 
 // SetupOwnerTarget identifies the exact workspace and endpoints enrolled by setup.
 type SetupOwnerTarget struct {
+	ExpectedSessionID          string
 	Server                     string
 	Connector                  string
 	WorkspaceID                string
@@ -124,30 +95,12 @@ type SetupOwnerTarget struct {
 	ReplaceSessionCredentialID string
 }
 
-// SetupOwnerPrompt describes the single-turn local confirmation shown before
-// initiating personal sign-in or binding an existing owner session.
-type SetupOwnerPrompt struct {
-	Kind                       string
-	Server                     string
-	WorkspaceID                string
-	TenantID                   string
-	OwnerScope                 string
-	CurrentUserID              string
-	CurrentTeamID              string
-	ReplaceSessionWorkspaceID  string
-	ReplaceSessionCredentialID string
-}
-
-// SetupOwnerOptions configures RunSetupOwnerGuidance.
+// SetupOwnerOptions configures binding to the session confirmed before redemption.
 type SetupOwnerOptions struct {
-	Provider          runtime.OwnerProvider
-	Target            SetupOwnerTarget
-	Confirm           func(prompt SetupOwnerPrompt) (bool, error)
-	HTTPClient        *http.Client
-	Stdout            io.Writer
-	Stderr            io.Writer
-	AppName           string
-	PollIntervalFloor time.Duration
+	Provider   runtime.OwnerProvider
+	Target     SetupOwnerTarget
+	HTTPClient *http.Client
+	AppName    string
 }
 
 // SetupOwnerResult reports the separated owner-session and workspace-binding outcomes
@@ -165,15 +118,10 @@ type SetupOwnerResult struct {
 }
 
 type normalizedSetupConfig struct {
-	provider          runtime.OwnerProvider
-	target            SetupOwnerTarget
-	confirm           func(SetupOwnerPrompt) (bool, error)
-	httpClient        *http.Client
-	stdout            io.Writer
-	stderr            io.Writer
-	progress          io.Writer
-	appName           string
-	pollIntervalFloor time.Duration
+	provider   runtime.OwnerProvider
+	target     SetupOwnerTarget
+	httpClient *http.Client
+	appName    string
 }
 
 type sessionIdentity struct {
@@ -299,8 +247,8 @@ func openPinnedOwnerRPC(
 	return freshRT.RPC(ctx, freshInv, true)
 }
 
-// RunSetupOwnerGuidance guides optional post-setup personal sign-in and explicit
-// workspace native-session binding against a pinned local owner daemon provider.
+// RunSetupOwnerGuidance binds the registered workspace to the active native
+// session approved before redemption. It never initiates authentication.
 func RunSetupOwnerGuidance(ctx context.Context, opts SetupOwnerOptions) (SetupOwnerResult, error) {
 	cfg, failRes, err := normalizeSetupOptions(opts)
 	if err != nil {
@@ -310,46 +258,52 @@ func RunSetupOwnerGuidance(ctx context.Context, opts SetupOwnerOptions) (SetupOw
 	if statusErr != nil {
 		return classifyInitialStatusError(ctx, cfg.appName, statusErr)
 	}
-	// Check WorkspaceStatus before starting login or remote bind so an outdated
-	// daemon stops cleanly with daemon_upgrade_required.
-	wsStatus, wsErr := cfg.provider.WorkspaceStatus(ctx)
-	if wsErr != nil {
-		return classifyInitialStatusError(ctx, cfg.appName, wsErr)
-	}
-	if cfg.target.ReplaceSessionWorkspaceID == "" &&
-		strings.TrimSpace(wsStatus.PendingReplaceWorkspaceID) != "" &&
-		strings.TrimSpace(wsStatus.PendingReplaceCredentialID) != "" {
-		cfg.target.ReplaceSessionWorkspaceID = strings.TrimSpace(wsStatus.PendingReplaceWorkspaceID)
-		cfg.target.ReplaceSessionCredentialID = strings.TrimSpace(wsStatus.PendingReplaceCredentialID)
-	}
 	if !localWorkspaceMatchesTarget(st.LocalWorkspace, cfg.target) {
 		return SetupOwnerResult{
-			OwnerStatus:     ownerStatusForMode(st.Mode),
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonTargetMismatch,
-			UserID:          strings.TrimSpace(st.UserID),
-			TeamID:          strings.TrimSpace(st.TeamID),
-			SessionID:       strings.TrimSpace(st.SessionID),
-			RecoveryCommand: statusCommandHint(cfg.appName),
+			OwnerStatus: ownerStatusForMode(st.Mode), BindingStatus: BindingStatusNotBound,
+			Reason: SetupOwnerReasonTargetMismatch,
 		}, clikit.Configf("daemon local workspace does not match the setup target")
 	}
-	return dispatchSetupByMode(ctx, cfg, st, wsStatus)
+	if st.Mode != ownercontract.ModeActive {
+		return SetupOwnerResult{
+			OwnerStatus: ownerStatusForMode(st.Mode), BindingStatus: BindingStatusNotBound, Reason: inactiveSetupReason(st.Mode),
+			RecoveryCommand: statusCommandHint(cfg.appName),
+		}, clikit.Configf("the confirmed native session is not active")
+	}
+	if st.SessionID != cfg.target.ExpectedSessionID || !isSafeIdentifier(st.UserID) || !isSafeIdentifier(st.TeamID) {
+		return setupSessionChanged()
+	}
+	ws, err := cfg.provider.WorkspaceStatus(ctx)
+	if err != nil {
+		return classifyInitialStatusError(ctx, cfg.appName, err)
+	}
+	if ws.SessionID != st.SessionID || ws.WorkspaceID != cfg.target.WorkspaceID ||
+		(ws.TenantID != "" && ws.TenantID != cfg.target.TenantID) {
+		return setupSessionChanged()
+	}
+	return runSetupForActiveSession(ctx, cfg, st, ws)
+}
+
+func inactiveSetupReason(mode ownercontract.Mode) string {
+	switch mode {
+	case ownercontract.ModeAuthorizing:
+		return SetupOwnerReasonAuthorizing
+	case ownercontract.ModeRevoking:
+		return SetupOwnerReasonRevoking
+	default:
+		return SetupOwnerReasonInactive
+	}
+}
+
+func setupSessionChanged() (SetupOwnerResult, error) {
+	return SetupOwnerResult{
+		OwnerStatus: OwnerStatusConflict, BindingStatus: BindingStatusNotBound,
+		Reason: SetupOwnerReasonRevisionMismatch,
+	}, clikit.Configf("the confirmed native session or workspace changed")
 }
 
 func normalizeSetupOptions(opts SetupOwnerOptions) (normalizedSetupConfig, SetupOwnerResult, error) {
 	appName := sanitizeAppName(opts.AppName)
-	stdout := opts.Stdout
-	if stdout == nil {
-		stdout = io.Discard
-	}
-	stderr := opts.Stderr
-	progress := stderr
-	if progress == nil {
-		progress = stdout
-	}
-	if stderr == nil {
-		stderr = io.Discard
-	}
 	if opts.Provider == nil {
 		return normalizedSetupConfig{}, SetupOwnerResult{
 			OwnerStatus:     OwnerStatusUnavailable,
@@ -368,137 +322,11 @@ func normalizeSetupOptions(opts SetupOwnerOptions) (normalizedSetupConfig, Setup
 		}, clikit.Configf("invalid setup target")
 	}
 	return normalizedSetupConfig{
-		provider:          opts.Provider,
-		target:            target,
-		confirm:           opts.Confirm,
-		httpClient:        opts.HTTPClient,
-		stdout:            stdout,
-		stderr:            stderr,
-		progress:          progress,
-		appName:           appName,
-		pollIntervalFloor: opts.PollIntervalFloor,
+		provider:   opts.Provider,
+		target:     target,
+		httpClient: opts.HTTPClient,
+		appName:    appName,
 	}, SetupOwnerResult{}, nil
-}
-
-func dispatchSetupByMode(
-	ctx context.Context,
-	cfg normalizedSetupConfig,
-	st ownercontract.StatusResponse,
-	wsStatus ownercontract.WorkspaceStatusResponse,
-) (SetupOwnerResult, error) {
-	switch st.Mode {
-	case ownercontract.ModeSignedOut, ownercontract.ModeExpired, ownercontract.ModeRevoked:
-		return runSetupLoginAndBind(ctx, cfg)
-	case ownercontract.ModeActive:
-		return runSetupForActiveSession(ctx, cfg, st, wsStatus)
-	case ownercontract.ModeAuthorizing:
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusConflict,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonAuthorizing,
-			RecoveryCommand: statusCommandHint(cfg.appName),
-		}, nil
-	case ownercontract.ModeRevoking:
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusConflict,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonRevoking,
-			RecoveryCommand: statusCommandHint(cfg.appName),
-		}, nil
-	default:
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusUnavailable,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonDaemonUnavailable,
-			RecoveryCommand: statusAndDaemonHint(cfg.appName),
-		}, runtime.OwnerModeError(st.Mode, st.Revision)
-	}
-}
-
-func runSetupLoginAndBind(ctx context.Context, cfg normalizedSetupConfig) (SetupOwnerResult, error) {
-	confirmed, declineRes, confirmErr := runSetupConfirm(ctx, cfg, SetupOwnerPrompt{
-		Kind:        PromptLoginAndBind,
-		Server:      cfg.target.Server,
-		WorkspaceID: cfg.target.WorkspaceID,
-		TenantID:    cfg.target.TenantID,
-		OwnerScope:  cfg.target.OwnerScope,
-	}, OwnerStatusNotSignedIn, sessionIdentity{}, loginAndBindHint(cfg.appName))
-	if !confirmed {
-		return declineRes, confirmErr
-	}
-	beginResp, err := cfg.provider.Login(ctx, ownercontract.LoginRequest{
-		Action:     ownercontract.LoginActionBegin,
-		Server:     cfg.target.Server,
-		ClientName: formatSetupClientName(cfg.target.WorkspaceID, cfg.target.TenantID),
-	})
-	if err != nil {
-		return classifyBeginLoginError(ctx, cfg.appName, err)
-	}
-	txID := strings.TrimSpace(beginResp.TransactionID)
-	if txID == "" {
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusNotSignedIn,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonLoginFailed,
-			RecoveryCommand: loginAndBindHint(cfg.appName),
-		}, clikit.Configf("owner daemon returned an empty login transaction ID")
-	}
-	verifyURL, userCode, valid := resolveSafeVerificationTarget(beginResp, cfg.target.Server)
-	if !valid {
-		auth.CancelNativeLogin(ctx, cfg.provider, txID)
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusNotSignedIn,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonInvalidVerificationURL,
-			RecoveryCommand: loginAndBindHint(cfg.appName),
-		}, clikit.Configf("owner daemon returned an invalid browser verification URL")
-	}
-	writeSetupVerificationInstructions(cfg.progress, verifyURL, userCode)
-
-	pollResp, pollErr := auth.PollNativeLogin(ctx, cfg.provider, beginResp, cfg.pollIntervalFloor)
-	if pollErr != nil {
-		return handleSetupPollError(ctx, cfg, txID, pollErr)
-	}
-	return finishSetupPostLogin(ctx, cfg, pollResp)
-}
-
-func finishSetupPostLogin(
-	ctx context.Context,
-	cfg normalizedSetupConfig,
-	pollResp ownercontract.LoginResponse,
-) (SetupOwnerResult, error) {
-	ident, err := resolveApprovedIdentity(ctx, cfg.provider, pollResp)
-	if err != nil {
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusSignedIn,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonLoginFailed,
-			RecoveryCommand: statusCommandHint(cfg.appName),
-		}, err
-	}
-	if !sessionMatchesTargetEndpoints(ident, cfg.target) {
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusConflict,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonOtherServer,
-			UserID:          ident.UserID,
-			TeamID:          ident.TeamID,
-			SessionID:       ident.SessionID,
-			RecoveryCommand: statusCommandHint(cfg.appName),
-		}, clikit.Configf("signed-in session server does not match the setup target")
-	}
-	if ident.TeamID != cfg.target.TenantID {
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusSignedIn,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonTeamMismatch,
-			UserID:          ident.UserID,
-			TeamID:          ident.TeamID,
-			SessionID:       ident.SessionID,
-			RecoveryCommand: teamSwitchBindHint(cfg.appName, cfg.target.TenantID),
-		}, nil
-	}
-	return runSetupWorkspaceBind(ctx, cfg, ident, nil)
 }
 
 func runSetupForActiveSession(
@@ -509,22 +337,12 @@ func runSetupForActiveSession(
 ) (SetupOwnerResult, error) {
 	ident := identityFromStatus(st)
 	if early, done := precheckActiveSessionForSetup(cfg, st, wsStatus, ident); done {
-		return early, nil
+		if early.BindingStatus == BindingStatusAlreadyBound {
+			return early, nil
+		}
+		return early, clikit.Configf("the active session does not match the setup target")
 	}
-	if cfg.confirm == nil {
-		return SetupOwnerResult{
-			OwnerStatus:     OwnerStatusSignedIn,
-			BindingStatus:   BindingStatusNotBound,
-			Reason:          SetupOwnerReasonTTYError,
-			UserID:          ident.UserID,
-			TeamID:          ident.TeamID,
-			SessionID:       ident.SessionID,
-			RecoveryCommand: bindSessionHint(cfg.appName),
-		}, clikit.Configf("interactive confirmation is unavailable")
-	}
-	// Capture the authoritative remote binding snapshot before asking the user to
-	// confirm so any concurrent identity, revision, scope, or access_revision
-	// drift during confirmation is rejected before submission.
+	// Pin the remote binding before submission to reject concurrent changes.
 	rpc, rpcErr := openPinnedOwnerRPC(ctx, cfg.provider, cfg.target.Server, cfg.httpClient, cfg.appName)
 	if rpcErr != nil {
 		return classifySetupBindError(ctx, cfg, ident, &workspace.BindError{Stage: workspace.BindStageAccess, Err: rpcErr})
@@ -533,35 +351,8 @@ func runSetupForActiveSession(
 	if snapErr != nil {
 		return classifySetupBindError(ctx, cfg, ident, &workspace.BindError{Stage: workspace.BindStageLookup, Err: snapErr})
 	}
-	if st.LocalWorkspace.Bound && strings.TrimSpace(st.LocalWorkspace.CredentialID) != "" &&
-		preSnap.Bound && preSnap.BoundToCallerSession &&
-		preSnap.CredentialID == strings.TrimSpace(st.LocalWorkspace.CredentialID) {
-		return SetupOwnerResult{
-			OwnerStatus: OwnerStatusSignedIn, BindingStatus: BindingStatusAlreadyBound,
-			UserID: ident.UserID, TeamID: ident.TeamID, SessionID: ident.SessionID,
-			CredentialID: strings.TrimSpace(st.LocalWorkspace.CredentialID),
-		}, nil
-	}
 	if preSnap.Bound && !preSnap.BoundToCallerSession {
 		return classifySetupBindError(ctx, cfg, ident, &workspace.BindError{Stage: workspace.BindStageLookup, Err: workspace.ErrActiveBindingConflict})
-	}
-	promptScope := cfg.target.OwnerScope
-	if promptScope == "" {
-		promptScope = formatSetupOwnerScope(preSnap.OwnerScope)
-	}
-	confirmed, declineRes, confirmErr := runSetupConfirm(ctx, cfg, SetupOwnerPrompt{
-		Kind:                       PromptBindExisting,
-		Server:                     cfg.target.Server,
-		WorkspaceID:                cfg.target.WorkspaceID,
-		TenantID:                   cfg.target.TenantID,
-		OwnerScope:                 promptScope,
-		CurrentUserID:              ident.UserID,
-		CurrentTeamID:              ident.TeamID,
-		ReplaceSessionWorkspaceID:  cfg.target.ReplaceSessionWorkspaceID,
-		ReplaceSessionCredentialID: cfg.target.ReplaceSessionCredentialID,
-	}, OwnerStatusSignedIn, ident, bindSessionHint(cfg.appName))
-	if !confirmed {
-		return declineRes, confirmErr
 	}
 	return runSetupWorkspaceBind(ctx, cfg, ident, &preSnap)
 }
@@ -581,13 +372,14 @@ func precheckActiveSessionForSetup(
 	if ident.TeamID != cfg.target.TenantID {
 		return SetupOwnerResult{
 			OwnerStatus: OwnerStatusSignedIn, BindingStatus: BindingStatusNotBound, Reason: SetupOwnerReasonTeamMismatch,
-			UserID: ident.UserID, TeamID: ident.TeamID, SessionID: ident.SessionID, RecoveryCommand: teamSwitchBindHint(cfg.appName, cfg.target.TenantID),
+			UserID: ident.UserID, TeamID: ident.TeamID, SessionID: ident.SessionID, RecoveryCommand: statusCommandHint(cfg.appName),
 		}, true
 	}
-	if st.LocalWorkspace.Bound && strings.TrimSpace(st.LocalWorkspace.CredentialID) != "" && wsStatus.Ready {
+	if st.LocalWorkspace.Bound && wsStatus.Bound && wsStatus.Ready && wsStatus.ConnectionGeneration > 0 &&
+		isSafeIdentifier(wsStatus.CredentialID) && st.LocalWorkspace.CredentialID == wsStatus.CredentialID {
 		return SetupOwnerResult{
 			OwnerStatus: OwnerStatusSignedIn, BindingStatus: BindingStatusAlreadyBound,
-			UserID: ident.UserID, TeamID: ident.TeamID, SessionID: ident.SessionID, CredentialID: strings.TrimSpace(st.LocalWorkspace.CredentialID),
+			UserID: ident.UserID, TeamID: ident.TeamID, SessionID: ident.SessionID, CredentialID: wsStatus.CredentialID,
 		}, true
 	}
 	if st.LinkBound && !st.LocalWorkspace.Bound &&
@@ -600,9 +392,6 @@ func precheckActiveSessionForSetup(
 	return SetupOwnerResult{}, false
 }
 
-// runSetupWorkspaceBind always allocates a fresh Runtime and Invocation pinned to
-// the caller's Provider and hardened HTTPClient so pre-login signed_out state is
-// never cached and ambient CLI env variables cannot override the setup target.
 func runSetupWorkspaceBind(
 	ctx context.Context,
 	cfg normalizedSetupConfig,
@@ -614,15 +403,15 @@ func runSetupWorkspaceBind(
 		HTTPClient:    setupHTTPClient(cfg.target.Server, cfg.httpClient),
 	})
 	freshApp := clikit.NewApp(cfg.appName, "")
-	freshApp.Stdout = cfg.stdout
-	freshApp.Stderr = cfg.stderr
+	freshApp.Stdout = io.Discard
+	freshApp.Stderr = io.Discard
 	freshApp.Getenv = func(string) string { return "" }
 	freshInv := &clikit.Invocation{
 		App:     freshApp,
 		NoInput: true,
 		Stdin:   strings.NewReader(""),
-		Stdout:  cfg.stdout,
-		Stderr:  cfg.stderr,
+		Stdout:  io.Discard,
+		Stderr:  io.Discard,
 	}
 	bindRes, err := workspace.BindLocalWorkspace(ctx, freshRT, freshInv, buildSetupBindOptions(cfg, ident, preSnap))
 	if err != nil {
@@ -642,29 +431,16 @@ func buildSetupBindOptions(
 		ExpectedTenantID:           cfg.target.TenantID,
 		ExpectedServer:             cfg.target.Server,
 		ExpectedConnector:          cfg.target.Connector,
-		ExpectedOwnerScope:         parseSetupOwnerScope(cfg.target.OwnerScope),
+		ExpectedOwnerScope:         preSnap.OwnerScope,
 		ExpectedUserID:             ident.UserID,
 		ExpectedSessionID:          ident.SessionID,
 		ReplaceSessionWorkspaceID:  cfg.target.ReplaceSessionWorkspaceID,
 		ReplaceSessionCredentialID: cfg.target.ReplaceSessionCredentialID,
 	}
-	if ident.Revision > 0 {
-		rev := ident.Revision
-		opts.ExpectedRevision = &rev
-	}
-	if ident.ContextGeneration > 0 {
-		ctxGen := ident.ContextGeneration
-		opts.ExpectedContextGeneration = &ctxGen
-	}
-	if preSnap != nil {
-		accRev := preSnap.AccessRevision
-		curCred := preSnap.CredentialID
-		opts.ExpectedAccessRevision = &accRev
-		opts.ExpectedCurrentCredential = &curCred
-		if preSnap.OwnerScope != workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED {
-			opts.ExpectedOwnerScope = preSnap.OwnerScope
-		}
-	}
+	opts.ExpectedRevision = &ident.Revision
+	opts.ExpectedContextGeneration = &ident.ContextGeneration
+	opts.ExpectedAccessRevision = &preSnap.AccessRevision
+	opts.ExpectedCurrentCredential = &preSnap.CredentialID
 	return opts
 }
 
@@ -678,134 +454,20 @@ func finishSetupBindResult(
 	if bindRes.AlreadyBound {
 		status = BindingStatusAlreadyBound
 	}
-	sessionID := strings.TrimSpace(bindRes.SessionID)
-	if ident.SessionID != "" && sessionID != "" && sessionID != ident.SessionID {
+	if !bindRes.Bound || bindRes.WorkspaceID != cfg.target.WorkspaceID ||
+		bindRes.SessionID != cfg.target.ExpectedSessionID || !isSafeIdentifier(bindRes.CredentialID) {
 		return classifySetupBindError(ctx, cfg, ident, &workspace.BindError{
-			Stage: workspace.BindStageVerifyRevision,
-			Err:   workspace.ErrBindSnapshotDrift,
+			Stage: workspace.BindStageLocalBindLink, Err: workspace.ErrBindSnapshotDrift,
 		})
-	}
-	if sessionID == "" {
-		sessionID = ident.SessionID
 	}
 	return SetupOwnerResult{
 		OwnerStatus:   OwnerStatusSignedIn,
 		BindingStatus: status,
 		UserID:        ident.UserID,
 		TeamID:        ident.TeamID,
-		SessionID:     sessionID,
+		SessionID:     bindRes.SessionID,
 		CredentialID:  strings.TrimSpace(bindRes.CredentialID),
 	}, nil
-}
-
-func runSetupConfirm(
-	ctx context.Context,
-	cfg normalizedSetupConfig,
-	prompt SetupOwnerPrompt,
-	ownerStatus string,
-	ident sessionIdentity,
-	recovery string,
-) (bool, SetupOwnerResult, error) {
-	base := SetupOwnerResult{
-		OwnerStatus:     ownerStatus,
-		BindingStatus:   BindingStatusNotBound,
-		UserID:          ident.UserID,
-		TeamID:          ident.TeamID,
-		SessionID:       ident.SessionID,
-		RecoveryCommand: recovery,
-	}
-	if cfg.confirm == nil {
-		base.Reason = SetupOwnerReasonTTYError
-		return false, base, clikit.Configf("interactive confirmation is unavailable")
-	}
-	ok, err := cfg.confirm(prompt)
-	if err != nil {
-		return classifySetupConfirmError(ctx, base, err)
-	}
-	if errors.Is(ctx.Err(), context.Canceled) {
-		base.Reason = SetupOwnerReasonCanceled
-		base.Interrupted = true
-		return false, base, context.Canceled
-	}
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		base.Reason = SetupOwnerReasonTimeout
-		return false, base, context.DeadlineExceeded
-	}
-	if !ok {
-		base.Reason = SetupOwnerReasonDeclined
-		return false, base, nil
-	}
-	return true, SetupOwnerResult{}, nil
-}
-
-func classifySetupConfirmError(ctx context.Context, base SetupOwnerResult, err error) (bool, SetupOwnerResult, error) {
-	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-		base.Reason = SetupOwnerReasonCanceled
-		base.Interrupted = true
-		return false, base, context.Canceled
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		base.Reason = SetupOwnerReasonTimeout
-		return false, base, context.DeadlineExceeded
-	case errors.Is(err, io.EOF):
-		base.Reason = SetupOwnerReasonEOF
-		return false, base, io.EOF
-	case errors.Is(err, ErrConfirmationInvalidInput):
-		base.Reason = SetupOwnerReasonInvalidInput
-		return false, base, ErrConfirmationInvalidInput
-	default:
-		base.Reason = SetupOwnerReasonTTYError
-		return false, base, clikit.Configf("interactive confirmation terminal failed")
-	}
-}
-
-func handleSetupPollError(
-	ctx context.Context,
-	cfg normalizedSetupConfig,
-	txID string,
-	pollErr error,
-) (SetupOwnerResult, error) {
-	res := SetupOwnerResult{
-		OwnerStatus:     OwnerStatusNotSignedIn,
-		BindingStatus:   BindingStatusNotBound,
-		RecoveryCommand: loginAndBindHint(cfg.appName),
-	}
-	if errors.Is(pollErr, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
-		auth.CancelNativeLogin(ctx, cfg.provider, txID)
-		res.Reason = SetupOwnerReasonCanceled
-		res.Interrupted = true
-		return res, context.Canceled
-	}
-	if errors.Is(pollErr, context.DeadlineExceeded) ||
-		errors.Is(ctx.Err(), context.DeadlineExceeded) ||
-		errors.Is(pollErr, clikit.ErrDevicePollTimeout) {
-		auth.CancelNativeLogin(ctx, cfg.provider, txID)
-		res.Reason = SetupOwnerReasonTimeout
-		return res, pollErr
-	}
-	return classifyTerminalPollError(cfg.appName, res, pollErr)
-}
-
-func classifyTerminalPollError(appName string, res SetupOwnerResult, pollErr error) (SetupOwnerResult, error) {
-	switch {
-	case errors.Is(pollErr, auth.ErrNativeLoginDenied):
-		res.Reason = SetupOwnerReasonDenied
-	case errors.Is(pollErr, auth.ErrNativeLoginExpired):
-		res.Reason = SetupOwnerReasonExpired
-	case errors.Is(pollErr, auth.ErrNativeLoginCanceled):
-		res.Reason = SetupOwnerReasonCanceled
-	case errors.Is(pollErr, ownercontract.ErrDaemonUnavailable):
-		res.OwnerStatus = OwnerStatusUnavailable
-		res.Reason = SetupOwnerReasonDaemonUnavailable
-		res.RecoveryCommand = statusAndDaemonHint(appName)
-	case errors.Is(pollErr, ownercontract.ErrConflict):
-		res.OwnerStatus = OwnerStatusConflict
-		res.Reason = SetupOwnerReasonLoginFailed
-		res.RecoveryCommand = statusCommandHint(appName)
-	default:
-		res.Reason = SetupOwnerReasonLoginFailed
-	}
-	return res, pollErr
 }
 
 func classifyInitialStatusError(ctx context.Context, appName string, err error) (SetupOwnerResult, error) {
@@ -834,36 +496,6 @@ func classifyInitialStatusError(ctx context.Context, appName string, err error) 
 	return res, runtime.MapOwnerError(err)
 }
 
-func classifyBeginLoginError(ctx context.Context, appName string, err error) (SetupOwnerResult, error) {
-	res := SetupOwnerResult{
-		OwnerStatus:     OwnerStatusNotSignedIn,
-		BindingStatus:   BindingStatusNotBound,
-		RecoveryCommand: loginAndBindHint(appName),
-	}
-	switch {
-	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
-		res.Reason = SetupOwnerReasonCanceled
-		res.Interrupted = true
-		return res, context.Canceled
-	case errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded):
-		res.Reason = SetupOwnerReasonTimeout
-		return res, err
-	case errors.Is(err, ownercontract.ErrConflict):
-		res.OwnerStatus = OwnerStatusConflict
-		res.Reason = SetupOwnerReasonAuthorizing
-		res.RecoveryCommand = statusCommandHint(appName)
-		return res, runtime.MapOwnerError(err)
-	case errors.Is(err, ownercontract.ErrDaemonUnavailable):
-		res.OwnerStatus = OwnerStatusUnavailable
-		res.Reason = SetupOwnerReasonDaemonUnavailable
-		res.RecoveryCommand = statusAndDaemonHint(appName)
-		return res, runtime.MapOwnerError(err)
-	default:
-		res.Reason = SetupOwnerReasonLoginFailed
-		return res, runtime.MapOwnerError(err)
-	}
-}
-
 func classifySetupBindError(
 	ctx context.Context,
 	cfg normalizedSetupConfig,
@@ -876,7 +508,7 @@ func classifySetupBindError(
 		UserID:          ident.UserID,
 		TeamID:          ident.TeamID,
 		SessionID:       ident.SessionID,
-		RecoveryCommand: bindSessionHint(cfg.appName),
+		RecoveryCommand: statusCommandHint(cfg.appName),
 	}
 	bindErr, hasStage := errors.AsType[*workspace.BindError](err)
 	if !hasStage {
@@ -906,7 +538,7 @@ func classifyRemoteBindError(
 			return base, clikit.Configf("workspace binding rejected by server permissions")
 		case connect.CodeAlreadyExists, connect.CodeFailedPrecondition, connect.CodeAborted:
 			base.Reason = SetupOwnerReasonCASConflict
-			base.RecoveryCommand = bindSessionHint(appName)
+			base.RecoveryCommand = statusCommandHint(appName)
 			return base, clikit.Configf("workspace credential changed concurrently before binding")
 		case connect.CodeInvalidArgument:
 			base.Reason = SetupOwnerReasonBindFailed
@@ -956,7 +588,7 @@ func classifyPreWriteBindError(
 	case errors.Is(err, workspace.ErrBindTeamMismatch):
 		base.BindingStatus = BindingStatusNotBound
 		base.Reason = SetupOwnerReasonTeamMismatch
-		base.RecoveryCommand = teamSwitchBindHint(cfg.appName, cfg.target.TenantID)
+		base.RecoveryCommand = statusCommandHint(cfg.appName)
 		return base, err
 	case errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled):
 		base.BindingStatus = BindingStatusNotBound
@@ -1020,38 +652,12 @@ func classifyPreWriteRemoteOrOwnerError(
 		errors.Is(err, ownercontract.ErrRevoked):
 		base.OwnerStatus = OwnerStatusNotSignedIn
 		base.Reason = SetupOwnerReasonBindFailed
-		base.RecoveryCommand = loginAndBindHint(appName)
+		base.RecoveryCommand = statusCommandHint(appName)
 		return base, clikit.Configf("owner session is no longer active")
 	default:
 		base.Reason = SetupOwnerReasonBindFailed
 		return base, clikit.Configf("workspace native session binding failed")
 	}
-}
-
-func resolveApprovedIdentity(
-	ctx context.Context,
-	provider runtime.OwnerProvider,
-	pollResp ownercontract.LoginResponse,
-) (sessionIdentity, error) {
-	if pollResp.Context != nil {
-		return sessionIdentity{
-			UserID:            strings.TrimSpace(pollResp.Context.UserID),
-			TeamID:            strings.TrimSpace(pollResp.Context.TeamID),
-			SessionID:         strings.TrimSpace(pollResp.Context.SessionID),
-			Server:            strings.TrimSpace(pollResp.Context.Server),
-			Connector:         strings.TrimSpace(pollResp.Context.Connector),
-			Revision:          pollResp.Context.Revision,
-			ContextGeneration: pollResp.Context.ContextGeneration,
-		}, nil
-	}
-	st, err := provider.Status(ctx, ownercontract.StatusRequest{})
-	if err != nil {
-		return sessionIdentity{}, runtime.MapOwnerError(err)
-	}
-	if st.Mode != ownercontract.ModeActive {
-		return sessionIdentity{}, runtime.OwnerModeError(st.Mode, st.Revision)
-	}
-	return identityFromStatus(st), nil
 }
 
 func identityFromStatus(st ownercontract.StatusResponse) sessionIdentity {
@@ -1064,98 +670,6 @@ func identityFromStatus(st ownercontract.StatusResponse) sessionIdentity {
 		Revision:          st.Revision,
 		ContextGeneration: st.ContextGeneration,
 	}
-}
-
-func formatSetupOwnerScope(scope workspacev1.WorkspaceOwnerScope) string {
-	if scope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_TENANT {
-		return setupOwnerScopeTenant
-	}
-	return setupOwnerScopeUser
-}
-
-func resolveSafeVerificationTarget(resp ownercontract.LoginResponse, targetServer string) (string, string, bool) {
-	userCode := strings.TrimSpace(resp.UserCode)
-	if !isSafeUserCode(userCode) {
-		return "", "", false
-	}
-	allowLoopbackHTTP := isLoopbackPlainHTTP(targetServer)
-	complete := strings.TrimSpace(resp.VerificationURIComplete)
-	if validateVerificationURL(complete, userCode, true, allowLoopbackHTTP) {
-		return complete, userCode, true
-	}
-	fallback := strings.TrimSpace(resp.VerificationURI)
-	if validateVerificationURL(fallback, userCode, false, allowLoopbackHTTP) {
-		return fallback, userCode, true
-	}
-	return "", "", false
-}
-
-func validateVerificationURL(raw, userCode string, requireUserCode, allowLoopbackHTTP bool) bool {
-	if raw == "" || len(raw) > maxSetupVerifyURLLen || hasUnsafeURLChar(raw) || containsSecretMarker(raw) {
-		return false
-	}
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Opaque != "" || parsed.User != nil || parsed.Host == "" ||
-		parsed.Fragment != "" || parsed.RawFragment != "" {
-		return false
-	}
-	scheme := strings.ToLower(parsed.Scheme)
-	if !isAllowedVerifySchemeHost(scheme, parsed.Host, parsed.Hostname(), allowLoopbackHTTP) {
-		return false
-	}
-	if hasUnsafeTerminalRune(parsed.Path) {
-		return false
-	}
-	return validateVerificationQuery(parsed.RawQuery, userCode, requireUserCode)
-}
-
-func isAllowedVerifySchemeHost(scheme, host, hostname string, allowLoopbackHTTP bool) bool {
-	switch scheme {
-	case "https":
-	case "http":
-		if !allowLoopbackHTTP || !isLoopbackHost(hostname) {
-			return false
-		}
-	default:
-		return false
-	}
-	_, err := clikit.ParseWorkspaceOrigin(scheme + "://" + host)
-	return err == nil
-}
-
-func validateVerificationQuery(rawQuery, userCode string, requireUserCode bool) bool {
-	vals, err := url.ParseQuery(rawQuery)
-	if err != nil {
-		return false
-	}
-	for k, items := range vals {
-		if hasUnsafeTerminalRune(k) || containsSecretMarker(k) {
-			return false
-		}
-		for _, v := range items {
-			if hasUnsafeTerminalRune(v) || containsSecretMarker(v) {
-				return false
-			}
-		}
-	}
-	modes := vals[verifyModeQueryParam]
-	if len(modes) != 1 || modes[0] != verifyModeNativeValue {
-		return false
-	}
-	codes, hasCode := vals[verifyUserCodeParam]
-	if requireUserCode {
-		return hasCode && len(codes) == 1 && codes[0] == userCode
-	}
-	if hasCode {
-		return len(codes) == 1 && codes[0] == userCode
-	}
-	return true
-}
-
-func writeSetupVerificationInstructions(w io.Writer, verifyURL, userCode string) {
-	_, _ = fmt.Fprintf(w, "Verification code: %s\n", userCode)
-	_, _ = fmt.Fprintf(w, "Open this URL in a browser to continue:\n\n  %s\n\n", verifyURL)
-	_, _ = fmt.Fprintln(w, "Waiting for browser approval...")
 }
 
 func setupHTTPClient(baseURL string, custom *http.Client) *http.Client {
@@ -1183,18 +697,23 @@ func rejectSetupRedirects(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
+func normalizeSetupOrigin(raw string) (string, bool) {
+	origin, ok := runtime.NormalizeCanonicalServerURL(raw)
+	return origin, ok && !workspace.ContainsSecretMarker(origin)
+}
+
 func normalizeSetupTarget(raw SetupOwnerTarget) (SetupOwnerTarget, bool) {
-	server, ok := runtime.NormalizeCanonicalServerURL(raw.Server)
+	server, ok := normalizeSetupOrigin(raw.Server)
 	if !ok {
 		return SetupOwnerTarget{}, false
 	}
-	connector, connOK := runtime.NormalizeCanonicalServerURL(raw.Connector)
+	connector, connOK := normalizeSetupOrigin(raw.Connector)
 	if !connOK {
 		return SetupOwnerTarget{}, false
 	}
 	workspaceID := strings.TrimSpace(raw.WorkspaceID)
 	tenantID := strings.TrimSpace(raw.TenantID)
-	if !isSafeIdentifier(workspaceID) || !isSafeIdentifier(tenantID) {
+	if !isSafeIdentifier(raw.ExpectedSessionID) || !isSafeIdentifier(workspaceID) || !isSafeIdentifier(tenantID) {
 		return SetupOwnerTarget{}, false
 	}
 	scope := strings.ToLower(strings.TrimSpace(raw.OwnerScope))
@@ -1210,6 +729,7 @@ func normalizeSetupTarget(raw SetupOwnerTarget) (SetupOwnerTarget, bool) {
 		return SetupOwnerTarget{}, false
 	}
 	return SetupOwnerTarget{
+		ExpectedSessionID:          raw.ExpectedSessionID,
 		Server:                     server,
 		Connector:                  connector,
 		WorkspaceID:                workspaceID,
@@ -1267,36 +787,16 @@ func ownerStatusForMode(mode ownercontract.Mode) string {
 	}
 }
 
-func formatSetupClientName(workspaceID, tenantID string) string {
-	name := fmt.Sprintf("Memoh setup: bind %s to %s", workspaceID, tenantID)
-	if len(name) > maxSetupClientNameLen {
-		return name[:maxSetupClientNameLen]
-	}
-	return name
-}
-
 func sanitizeAppName(raw string) string {
 	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || hasUnsafeTerminalRune(trimmed) || containsSecretMarker(trimmed) {
+	if trimmed == "" || hasUnsafeTerminalRune(trimmed) || workspace.ContainsSecretMarker(trimmed) {
 		return runtime.AppName
 	}
 	return trimmed
 }
 
-func isSafeUserCode(code string) bool {
-	if code == "" || len(code) > maxSetupUserCodeLen || containsSecretMarker(code) {
-		return false
-	}
-	for _, r := range code {
-		if unicode.IsSpace(r) || isUnsafeTerminalRune(r) {
-			return false
-		}
-	}
-	return true
-}
-
 func isSafeIdentifier(id string) bool {
-	if id == "" || len(id) > maxSetupIdentifierLen || containsSecretMarker(id) {
+	if id == "" || len(id) > maxSetupIdentifierLen || workspace.ContainsSecretMarker(id) {
 		return false
 	}
 	for i := range len(id) {
@@ -1310,58 +810,12 @@ func isSafeIdentifier(id string) bool {
 	return true
 }
 
-func isLoopbackPlainHTTP(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.EqualFold(u.Scheme, "http") {
-		return false
-	}
-	return isLoopbackHost(u.Hostname())
-}
-
-func isLoopbackHost(hostname string) bool {
-	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(hostname), "."))
-	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	addr, err := netip.ParseAddr(host)
-	return err == nil && addr.Zone() == "" && addr.Unmap().IsLoopback()
-}
-
-func hasUnsafeURLChar(s string) bool {
-	for _, r := range s {
-		if unicode.IsSpace(r) || isUnsafeTerminalRune(r) {
-			return true
-		}
-	}
-	return false
-}
-
 func hasUnsafeTerminalRune(s string) bool {
 	return strings.IndexFunc(s, isUnsafeTerminalRune) >= 0
 }
 
 func isUnsafeTerminalRune(r rune) bool {
 	return !unicode.IsPrint(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-}
-
-func containsSecretMarker(s string) bool {
-	lower := strings.ToLower(s)
-	return strings.Contains(lower, "mc_wk_") ||
-		strings.Contains(lower, "mc_enr_") ||
-		strings.Contains(lower, "mc_pat_") ||
-		strings.Contains(lower, "mc_tk_")
-}
-
-func loginAndBindHint(appName string) string {
-	return appName + " config login --bind-workspace"
-}
-
-func bindSessionHint(appName string) string {
-	return appName + " workspace bind-session"
-}
-
-func teamSwitchBindHint(appName, tenantID string) string {
-	return fmt.Sprintf("%s team switch %s && %s workspace bind-session", appName, tenantID, appName)
 }
 
 func statusCommandHint(appName string) string {

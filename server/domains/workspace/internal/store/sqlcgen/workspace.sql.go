@@ -12,6 +12,39 @@ import (
 	"uuid"
 )
 
+const deleteUnconfirmedWorkspace = `-- name: DeleteUnconfirmedWorkspace :execrows
+UPDATE public.ws_workspaces AS w
+SET lifecycle = 'deleted', access_revision = w.access_revision + 1
+FROM public.ws_workspace_portal_approvals AS a
+WHERE w.tenant_id = $1 AND w.id = $2
+  AND w.lifecycle = 'registered' AND w.access_revision = 0
+  AND a.tenant_id = w.tenant_id AND a.reserved_workspace_id = w.id AND a.attempt_id = w.registration_attempt_id
+  AND a.enrollment_id = $3 AND a.native_session_id = $4::uuid
+  AND a.session_mode = 'new_session' AND a.state IN ('CLAIMED_BOUND', 'CONFIRM_EXPIRED')
+  AND a.completed_at IS NULL
+`
+
+type DeleteUnconfirmedWorkspaceParams struct {
+	TenantID        uuid.UUID
+	WorkspaceID     uuid.UUID
+	EnrollmentID    uuid.UUID
+	NativeSessionID uuid.UUID
+}
+
+// Only an unchanged, never-confirmed registration created for this new session can be retired.
+func (q *Queries) DeleteUnconfirmedWorkspace(ctx context.Context, db DBTX, arg DeleteUnconfirmedWorkspaceParams) (int64, error) {
+	result, err := db.Exec(ctx, deleteUnconfirmedWorkspace,
+		arg.TenantID,
+		arg.WorkspaceID,
+		arg.EnrollmentID,
+		arg.NativeSessionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getWorkspace = `-- name: GetWorkspace :one
 SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
 FROM public.ws_workspaces
@@ -497,6 +530,49 @@ func (q *Queries) ListWorkspacesFirst(ctx context.Context, db DBTX, arg ListWork
 			&i.AccessRevision,
 			&i.OwnerScope,
 			&i.OwnerUserID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockPortalRegistrations = `-- name: LockPortalRegistrations :many
+SELECT id, tenant_id, name, registered_at, lifecycle, access_revision, owner_scope, owner_user_id, registration_attempt_id
+FROM public.ws_workspaces
+WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND lifecycle <> 'deleted'
+ORDER BY id LIMIT 2
+FOR NO KEY UPDATE
+`
+
+type LockPortalRegistrationsParams struct {
+	TenantID uuid.UUID
+	Ids      []uuid.UUID
+}
+
+func (q *Queries) LockPortalRegistrations(ctx context.Context, db DBTX, arg LockPortalRegistrationsParams) ([]WsWorkspace, error) {
+	rows, err := db.Query(ctx, lockPortalRegistrations, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []WsWorkspace{}
+	for rows.Next() {
+		var i WsWorkspace
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Name,
+			&i.RegisteredAt,
+			&i.Lifecycle,
+			&i.AccessRevision,
+			&i.OwnerScope,
+			&i.OwnerUserID,
+			&i.RegistrationAttemptID,
 		); err != nil {
 			return nil, err
 		}

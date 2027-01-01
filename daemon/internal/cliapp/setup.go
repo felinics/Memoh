@@ -35,6 +35,8 @@ const (
 )
 
 type pairing struct {
+	authorization                                                  *setupAuthorization
+	explicitName                                                   string
 	scope                                                          workspacev1.WorkspaceOwnerScope
 	server, connector, name, workspace, workdir, resumeReplacement string
 	pending, foreground, resumeEnrollment                          bool
@@ -43,6 +45,8 @@ type pairing struct {
 // setupMachineOutcome captures the non-secret machine-phase setup result used
 // to gate post-setup personal sign-in and workspace binding after lock G is released.
 type setupMachineOutcome struct {
+	expectedSessionID          string
+	portal                     bool
 	server                     string
 	connector                  string
 	workspaceID                string
@@ -71,12 +75,7 @@ func pairingOrigin(raw string) (string, error) {
 }
 
 func containsSecretArg(args []string) bool {
-	for _, arg := range args {
-		if strings.Contains(arg, "mc_enr_") || strings.Contains(arg, "mc_wk_") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(args, containsConfirmationSecret)
 }
 
 // Neither a profile nor an exchange response can change the origin at which
@@ -168,6 +167,7 @@ func (p pairing) setupOptions(scope string) (pairing, error) {
 	if err != nil || strings.HasPrefix(p.server, "https://") && !strings.HasPrefix(p.connector, "https://") {
 		return pairing{}, vault.ErrInvalid
 	}
+	p.explicitName = strings.TrimSpace(p.name)
 	p.name, err = machineName(p.name, os.Hostname)
 	return p, err
 }
@@ -267,7 +267,10 @@ func (p pairing) run(ctx context.Context, action, native string, installMeta *se
 	if err != nil {
 		return commandFailure(stderr, "memoh "+action, err)
 	}
-	// Release registration lock G before entering personal owner guidance.
+	// The portal path owns the full handoff, including server confirmation.
+	if outcome.portal || outcome.wasForeground {
+		return clikit.ExitOK
+	}
 	if i != nil {
 		i.close()
 		i = nil
@@ -275,24 +278,12 @@ func (p pairing) run(ctx context.Context, action, native string, installMeta *se
 	return runPostSetupOwnerGuidance(ctx, outcome, stdout, stderr, defaultSetupOwnerGuidanceDeps())
 }
 
-func (i *installation) setup(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) error {
-	active, _, err := i.setupMachineReopen(ctx, p, stdin, out, diagnostics)
-	if active != nil && active != i {
-		active.close()
-	}
-	return err
-}
-
-func (i *installation) setupMachine(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (setupMachineOutcome, error) {
-	active, outcome, err := i.setupFlow(ctx, p, stdin, out, diagnostics)
-	if active != nil && active != i {
-		active.close()
-	}
-	return outcome, err
-}
-
 func (i *installation) setupMachineReopen(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (*installation, setupMachineOutcome, error) {
-	return i.setupFlow(ctx, p, stdin, out, diagnostics)
+	active, result, err := i.setupFlow(ctx, p, stdin, out, diagnostics)
+	if active != nil && result.expectedSessionID == "" {
+		result.expectedSessionID = active.confirmedSession
+	}
+	return active, result, err
 }
 
 func (i *installation) uncertainExchange(r registration, attemptID string, cause error) error {
@@ -309,7 +300,7 @@ func (i *installation) uncertainExchange(r registration, attemptID string, cause
 	cmd := i.launcherCommand()
 	hint := fmt.Sprintf(
 		"Your non-secret enrollment attempt (%s) was saved locally without creating a duplicate registration.\n"+
-			"Sign in on this machine and recover the receipt without a new code:\n  %s setup --resume-enrollment\n"+
+			"Recover the receipt without a new code:\n  %s setup --resume-enrollment\n"+
 			"Or clear the pending attempt after checking Settings > Workspaces on %s:\n  %s unpair --server '%s' --pending",
 		displayValue(attemptID), cmd, r.Server, cmd, r.Connector,
 	)
@@ -324,7 +315,7 @@ func (i *installation) enroll(ctx context.Context, mode hostingMode, plan servic
 	if err := i.persistPendingEnrollmentAttempt(attemptID, mode, r, p.scope); err != nil {
 		return setupMachineOutcome{}, err
 	}
-	receipt, err := code.redeem(ctx, newPairingClient(r.Server, newTransport), p.name, p.scope, attemptID)
+	receipt, err := code.redeem(ctx, newPairingClient(r.Server, newTransport), p.name, p.scope, attemptID, p.authorization.teamID)
 	if err != nil {
 		if isConfirmedExchangeRefusal(err) && i.valid() && i.removePendingEnrollment() == nil {
 			return setupMachineOutcome{}, err
@@ -463,6 +454,11 @@ func (i *installation) activateEnrolled(ctx context.Context, mode hostingMode, p
 }
 
 func (i *installation) activateSetupForeground(ctx context.Context, r registration, card setupCard, out, diagnostics io.Writer) error {
+	outcome := i.buildFreshMachineOutcome(r, parseScopeValue(r.OwnerScope), false, true)
+	return i.activateForegroundWithOutcome(ctx, r, card, outcome, out, diagnostics)
+}
+
+func (i *installation) activateForegroundWithOutcome(ctx context.Context, r registration, card setupCard, outcome setupMachineOutcome, out, diagnostics io.Writer) error {
 	wsDir, err := canonicalWorkspaceStateDir(i.root.Name(), r.Workspace)
 	if err != nil {
 		return err
@@ -480,7 +476,40 @@ func (i *installation) activateSetupForeground(ctx context.Context, r registrati
 		savedRegistration: true,
 	}
 	card.printForegroundNotice(out)
+	if i.confirmedSession != "" {
+		// Only the returned result skips binding. The worker needs the target
+		// now, including any confirmed replacement IDs, while IPC is live.
+		outcome.wasForeground = false
+		outcome.serviceDir = cfg.serviceDir
+		outcome.expectedSessionID = i.confirmedSession
+		return i.bindAndRunForeground(ctx, r, cfg, outcome, out, diagnostics)
+	}
 	return i.startForegroundInstance(ctx, r, cfg, diagnostics, os.LookupEnv)
+}
+
+// The legacy protocol binds through the daemon's owner IPC. A foreground
+// process must start that endpoint and join its binding worker on shutdown.
+func (i *installation) bindAndRunForeground(ctx context.Context, r registration, cfg config, outcome setupMachineOutcome, out, diag io.Writer) error {
+	run, stop := context.WithCancel(ctx)
+	defer stop()
+	done := make(chan int, 1)
+	go func() {
+		code := runPostSetupOwnerGuidance(run, outcome, out, diag, defaultSetupOwnerGuidanceDeps())
+		if code != clikit.ExitOK {
+			stop()
+		}
+		done <- code
+	}()
+	err := i.startForegroundInstance(run, r, cfg, diag, os.LookupEnv)
+	stop()
+	code := <-done
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
+	if code != clikit.ExitOK {
+		return &clikit.ExitError{Code: code, Err: errors.New("foreground workspace binding not confirmed")}
+	}
+	return nil
 }
 
 // resumeEnrollmentSetup recovers an interrupted fresh or replacement enrollment
@@ -623,7 +652,7 @@ func (i *installation) fetchEnrollmentReceiptViaOwner(ctx context.Context, serve
 	if err != nil {
 		return memohcli.EnrollmentReceiptResult{}, clikit.ConfigWithHint(
 			fmt.Sprintf("could not recover enrollment receipt for attempt %s: %v", displayValue(attemptID), err),
-			fmt.Sprintf("Ensure the local daemon is running and signed in to %s ('memoh config login'), then retry:\n  %s setup --resume-enrollment", serverOrigin, i.launcherCommand()),
+			fmt.Sprintf("Check the local daemon and session for %s, then retry:\n  %s setup --resume-enrollment", serverOrigin, i.launcherCommand()),
 		)
 	}
 	return receipt, nil

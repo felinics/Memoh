@@ -72,6 +72,9 @@ type v2RegistrationRecord struct {
 // can be recovered via GetWorkspaceEnrollmentReceipt without replaying the
 // one-time enrollment code.
 type pendingEnrollmentRecord struct {
+	portalCheckpoint
+	NewWorkspaceID  string `json:"new_workspace_id,omitempty"`
+	NewTenantID     string `json:"new_tenant_id,omitempty"`
 	Schema          int    `json:"schema"`
 	AttemptID       string `json:"attempt_id"`
 	ServerOrigin    string `json:"server_origin"`
@@ -87,6 +90,7 @@ type strictLegacyBool struct {
 }
 
 type installation struct {
+	confirmedSession  string
 	root              *os.Root
 	lock              *statelock.Lock
 	closeOnce         sync.Once
@@ -169,6 +173,7 @@ func (i *installation) reopenFresh(between func() error) (*installation, error) 
 		return nil, err
 	}
 	reopened.installMeta = installMeta
+	reopened.confirmedSession = i.confirmedSession
 	reopened.manage = manage
 	reopened.confirm = confirm
 	reopened.inspectService = inspectService

@@ -198,6 +198,7 @@ func validInstanceID(id string) bool {
 func containsSecretMaterial(s string) bool {
 	lower := strings.ToLower(s)
 	return strings.Contains(lower, "mc_enr_") ||
+		strings.Contains(lower, "mc_penr_") ||
 		strings.Contains(lower, "mc_wk_") ||
 		strings.Contains(lower, "wt_") ||
 		strings.Contains(lower, "authorization:") ||

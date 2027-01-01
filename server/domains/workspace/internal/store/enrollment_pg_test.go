@@ -48,7 +48,7 @@ func newEnrollmentTestDB(t *testing.T) (*dbtest.TestDatabase, dbtest.RolePools) 
 
 func applySessionOnlySchema(t *testing.T, provider *goose.Provider) {
 	t.Helper()
-	for _, ver := range []int64{20261204083201, 20261204083202, 20261231093038, 20261231190735, 20261231190736} {
+	for _, ver := range []int64{20261204083201, 20261204083202, 20261231093038, 20261231190735, 20261231190736, 20270101153803, 20270101153804, 20270101153805} {
 		_, err := provider.ApplyVersion(t.Context(), ver, true)
 		mustSucceed(t, err)
 	}

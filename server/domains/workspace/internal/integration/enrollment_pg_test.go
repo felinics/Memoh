@@ -24,20 +24,29 @@ import (
 	"github.com/felinics/memoh/v2/server/kernel/apperr/apperrtest"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/authctx/authctxtest"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/redis"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit/rpckittest"
 )
 
+type enrollmentSessions struct{ browser iampub.SessionID }
+
 func enrollmentFixture(t *testing.T) (fixture, *pairing.Service) {
+	t.Helper()
+	return enrollmentFixtureWithMode(t, pairing.PreCutoverLegacy)
+}
+
+func enrollmentFixtureWithMode(t *testing.T, mode string) (fixture, *pairing.Service) {
 	t.Helper()
 	f := newFixture(t)
 	if err := f.pools.App.RegisterExtraResetGUCs("app.workspace_enrollment_sha256"); err != nil {
 		t.Fatal(err)
 	}
 	return f, pairing.New(pairing.Dependencies{
-		Base:    shared.New(shared.Deps{Members: f.tenants, TenantTx: f.pools.App, Store: f.store}),
-		Tenants: f.tenants, Environment: iampub.EnvTest, Limiter: redis.NewMemoryRateLimiter(),
+		PortalApprovalRolloutMode: mode,
+		Base:                      shared.New(shared.Deps{Members: f.tenants, TenantTx: f.pools.App, Store: f.store}),
+		Tenants:                   f.tenants, Environment: iampub.EnvTest, Limiter: redis.NewMemoryRateLimiter(),
 		GlobalRead: f.pools.App, PublicBaseURL: "http://localhost:18080",
 		ReleaseResolver: func(context.Context) (clientdist.InstallTarget, error) {
 			return clientdist.InstallTarget{
@@ -48,6 +57,42 @@ func enrollmentFixture(t *testing.T) (fixture, *pairing.Service) {
 			}, nil
 		},
 	})
+}
+
+func (s enrollmentSessions) IsEnrollmentBrowserSession(_ context.Context, _ db.GlobalReader, _ iampub.UserID, id iampub.SessionID) (bool, error) {
+	return id == s.browser, nil
+}
+
+func (enrollmentSessions) IsEnrollmentReuseSession(context.Context, db.GlobalReader, iampub.UserID, iampub.TenantID, iampub.SessionID, int64) (bool, error) {
+	return false, nil
+}
+
+func TestLegacyEnrollmentRolloutAndTenantFencePG(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{pairing.PortalEnabled, pairing.PortalPaused} {
+		t.Run(mode, func(t *testing.T) {
+			f, svc := enrollmentFixtureWithMode(t, mode)
+			ctx := t.Context()
+			tenant, user := uuid.NewV7(), uuid.NewV7()
+			device := f.devices.approve(t, tenant, user)
+			browser := iampub.NewSessionID()
+			svc.SetEnrollmentSessionVerifier(enrollmentSessions{browser})
+			ac := authctxtest.Customer(user, tenant, public.PermUse)
+			ac.SessionID, ac.CredentialID = browser.String(), browser.String()
+			_, err := svc.CreateConnectToken(authctx.WithContext(ctx, ac), tenant, "box", "", "", domain.OwnerScopeUser)
+			_ = apperrtest.RequireError(t, err, apperr.KindPrecondition, public.CodeClientUpgradeRequired)
+			issued, err := svc.CreateConnectToken(device.ctx, tenant, "box", "", "", domain.OwnerScopeUser)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = svc.RedeemWorkspaceEnrollmentForTenant(ctx, issued.Token, "", domain.OwnerScopeUser, uuid.NewV7(), uuid.NewV7())
+			_ = apperrtest.RequireCode(t, err, authctx.CodeInvalidToken)
+			receipt, err := svc.RedeemWorkspaceEnrollmentForTenant(ctx, issued.Token, "", domain.OwnerScopeUser, uuid.NewV7(), tenant)
+			if err != nil || receipt.TenantID != tenant || receipt.WorkspaceID.IsZero() {
+				t.Fatalf("tenant mismatch consumed the enrollment: %v", err)
+			}
+		})
+	}
 }
 
 func TestOneLineConnectTokenFullLifecyclePG(t *testing.T) {

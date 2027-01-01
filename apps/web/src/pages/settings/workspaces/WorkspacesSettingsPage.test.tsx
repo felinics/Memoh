@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { create } from '@bufbuild/protobuf'
 import {
-  ConnectTokenStatus,
-  CreateConnectTokenResponseSchema,
+  PortalEnrollmentState as State,
+  CreatePortalEnrollmentResponseSchema,
+  DecidePortalEnrollmentResponseSchema,
   EnvironmentAvailability,
-  GetConnectStatusResponseSchema,
   GetCurrentTenantResponseSchema,
   GetMeResponseSchema,
   GetWorkspaceResponseSchema,
@@ -14,16 +14,19 @@ import {
   WorkspaceOwnerScope,
   WorkspaceSchema,
 } from '@memoh/api-sdk'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authKeys, setCurrentTeamId, setupApiClient, UserFacingError, type PlatformUserProfile } from '@/data'
 import { accountClient, tenantClient, workspaceClient, workspacePairingClient } from '@/data/v2'
 import { getMessages, preloadLocale } from '@/infra/i18n'
+import { safeSessionGet, safeSessionRemove, safeSessionSet } from '@/infra/tab-storage'
 import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
 import { searchSettings } from '../settings-search'
 import { WorkspacesSettingsPage } from './WorkspacesSettingsPage'
+import { handle, snapshot, workdir } from './portalFixtures'
+import { PORTAL_HANDLE } from './useWorkspaceEnrollment'
 
 vi.mock('@/data/v2', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
@@ -43,14 +46,16 @@ vi.mock('@/data/v2', async (importOriginal) => {
       deleteWorkspace: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
     },
     workspacePairingClient: {
-      createConnectToken: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
-      getConnectStatus: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
+      createPortalEnrollment: vi.fn(),
+      cancelPortalEnrollment: vi.fn(),
+      getPortalEnrollment: vi.fn(),
+      decidePortalEnrollment: vi.fn(),
     },
   }
 })
 
 const VALID_SHA = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
-const VALID_TOKEN = 'mc_enr_dev_0123456789ABCDEFGHIJKL'
+const VALID_TOKEN = 'mc_penr_dev_0123456789ABCDEFGHIJKL'
 const ORIGIN = 'https://app.example.invalid'
 
 function canonicalPosix(): string {
@@ -86,6 +91,7 @@ let root: ReturnType<typeof createRoot>
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  notifyManager.setNotifyFunction((notify) => { act(notify) })
   setupApiClient({ publicOrigin: ORIGIN })
   await preloadLocale('en')
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
@@ -102,13 +108,15 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
+  notifyManager.setNotifyFunction((notify) => notify())
+  safeSessionRemove(PORTAL_HANDLE)
   act(() => root.unmount())
   container.remove()
   document.body.innerHTML = ''
   queryClient.clear()
   setCurrentTeamId('')
   vi.unstubAllGlobals()
-  vi.clearAllMocks()
+  vi.resetAllMocks()
   vi.useRealTimers()
 })
 
@@ -204,7 +212,77 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     expect(actionTriggers).toHaveLength(2)
   })
 
-  it('never renders mc_enr_ in DOM, copies POSIX printf command once, and polls until server confirms ONLINE', async () => {
+  it('automatically converges online workspaces to offline after out-of-band logout without reloading and quiesces polling once offline', async () => {
+    vi.useFakeTimers()
+    try {
+      queryClient.setQueryData(authKeys.me(), { id: 'usr_1', email: 'alice@example.com' })
+      setCurrentTeamId('tnt_1')
+      vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(
+        create(GetCurrentTenantResponseSchema, {
+          tenant: { id: 'tnt_1', displayName: 'Acme', slug: 'acme', status: 'ACTIVE', suspended: false },
+          myRole: 'MEMBER',
+          permissions: ['workspace:use'],
+        }),
+      )
+      const wsAOffline = create(WorkspaceSchema, {
+        id: 'wrk_a',
+        name: 'Workspace A',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.OFFLINE, os: 'linux', arch: 'arm64' },
+      })
+      const wsBOnline = create(WorkspaceSchema, {
+        id: 'wrk_b',
+        name: 'Workspace B',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.ONLINE, os: 'linux', arch: 'arm64' },
+      })
+      const wsBOffline = create(WorkspaceSchema, {
+        id: 'wrk_b',
+        name: 'Workspace B',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.OFFLINE, os: 'linux', arch: 'arm64' },
+      })
+      vi.mocked(workspaceClient.listWorkspaces)
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOnline] }))
+        .mockResolvedValue(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOffline] }))
+
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <WorkspacesSettingsPage />
+          </QueryClientProvider>,
+        )
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+
+      const m = getMessages('en')
+      expect(container.textContent).toContain('Workspace B')
+      expect(container.textContent).toContain(m.workspaces_statusOnline())
+
+      // Advance one 5s poll window after out-of-band CLI logout: both workspaces converge to Offline without reload.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
+      expect(container.textContent).not.toContain(m.workspaces_statusOnline())
+      expect(container.textContent?.split(m.workspaces_statusOffline()).length).toBe(3)
+
+      // Once all registered workspaces are Offline, periodic polling stops.
+      const callsAfterOffline = vi.mocked(workspaceClient.listWorkspaces).mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBe(callsAfterOffline)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['copy', 'already exchanged', 'exchange deadline', 'regeneration timeout', 'regeneration throttled', 'regeneration success'])(
+    'requires approval, COMPLETE and exact ONLINE after %s', async (mode) => {
+    const open = vi.spyOn(window, 'open')
+    const originalUrl = document.URL
     const written: string[] = []
     class MockClipboardItem {
       readonly items: Record<string, Promise<Blob>>
@@ -233,38 +311,44 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     vi.mocked(workspaceClient.listWorkspaces).mockResolvedValue(
       create(ListWorkspacesResponseSchema, { items: [] }),
     )
-    vi.mocked(workspacePairingClient.createConnectToken).mockResolvedValue(
-      create(CreateConnectTokenResponseSchema, {
-        enrollmentId: 'wen_live',
-        token: VALID_TOKEN,
-        serverOrigin: ORIGIN,
-        command: canonicalPosix(),
-        powershellCommand: canonicalPs(),
-        expiresAt: futureTimestamp(),
-        ownerScope: WorkspaceOwnerScope.USER,
-      }),
+    const issue = (enrollmentId: string) => create(CreatePortalEnrollmentResponseSchema, {
+      enrollmentId,
+      token: VALID_TOKEN,
+      protocolVersion: 'portal_v1',
+      commandPosix: canonicalPosix(),
+      commandPowershell: canonicalPs(),
+      exchangeExpiresAt: futureTimestamp(5000),
+      installTarget: { baseUrl: 'https://releases.example.invalid/cli', version: '0.0.2-SNAPSHOT.2',
+        posixScriptSha: VALID_SHA, windowsScriptSha: VALID_SHA },
+    })
+    vi.mocked(workspacePairingClient.createPortalEnrollment).mockResolvedValue(issue(handle.enrollmentId))
+    const regenerate = mode.startsWith('regeneration')
+    const oldPoll = Promise.withResolvers<ReturnType<typeof snapshot>>()
+    if (mode === 'copy' || regenerate) {
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockResolvedValueOnce(snapshot(State.ISSUED))
+    }
+    if (mode === 'regeneration throttled') {
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockResolvedValueOnce(snapshot(State.ISSUED))
+    }
+    if (mode === 'regeneration success') {
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockReturnValueOnce(oldPoll.promise)
+    }
+    vi.mocked(workspacePairingClient.getPortalEnrollment)
+      .mockResolvedValueOnce(snapshot(State.AWAITING_APPROVAL))
+      .mockResolvedValueOnce(snapshot(State.CLAIMED_BOUND))
+      .mockResolvedValueOnce(snapshot(State.COMPLETE))
+    vi.mocked(workspacePairingClient.decidePortalEnrollment).mockResolvedValue(
+      create(DecidePortalEnrollmentResponseSchema, { projection: snapshot(State.APPROVED).projection }),
     )
-    vi.mocked(workspacePairingClient.getConnectStatus)
-      .mockResolvedValueOnce(
-        create(GetConnectStatusResponseSchema, {
-          enrollmentId: 'wen_live',
-          status: ConnectTokenStatus.PENDING,
-          expiresAt: futureTimestamp(),
-        }),
-      )
-      .mockResolvedValueOnce(
-        create(GetConnectStatusResponseSchema, {
-          enrollmentId: 'wen_live',
-          status: ConnectTokenStatus.REDEEMED,
-          workspaceId: 'wrk_new',
-          workspaceName: 'Lab Studio',
-        }),
-      )
     vi.mocked(workspaceClient.getWorkspace)
+      .mockResolvedValueOnce(create(GetWorkspaceResponseSchema, {
+        workspace: { id: 'wks_other', lifecycle: WorkspaceLifecycle.REGISTERED,
+          environment: { availability: EnvironmentAvailability.ONLINE } },
+      }))
       .mockResolvedValueOnce(
         create(GetWorkspaceResponseSchema, {
           workspace: create(WorkspaceSchema, {
-            id: 'wrk_new',
+            id: 'wks_new',
             name: 'Lab Studio',
             lifecycle: WorkspaceLifecycle.REGISTERED,
             environment: { availability: EnvironmentAvailability.OFFLINE },
@@ -274,7 +358,7 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       .mockResolvedValueOnce(
         create(GetWorkspaceResponseSchema, {
           workspace: create(WorkspaceSchema, {
-            id: 'wrk_new',
+            id: 'wks_new',
             name: 'Lab Studio',
             lifecycle: WorkspaceLifecycle.REGISTERED,
             environment: { availability: EnvironmentAvailability.ONLINE, os: 'darwin', arch: 'arm64' },
@@ -302,6 +386,7 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       expect(findButtonByText(m.workspaces_connectGenerate())).not.toBeNull()
     })
 
+    vi.useFakeTimers()
     await act(async () => {
       findButtonByText(m.workspaces_connectGenerate())!.click()
     })
@@ -309,9 +394,8 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       expect(findButtonByText(m.workspaces_connectCopyWithCode())).not.toBeNull()
     })
 
-    // Security invariant: mc_enr_ token must NEVER appear anywhere in DOM.
-    expect(document.body.innerHTML).not.toContain('mc_enr_')
-    expect(document.body.textContent).not.toContain('mc_enr_')
+    expect(document.body.innerHTML).not.toContain(VALID_TOKEN)
+    expect(JSON.parse(safeSessionGet(PORTAL_HANDLE)!)).toEqual(handle)
     expect(document.body.textContent).toContain(m.workspaces_connectPrivateWarning())
 
     // Switching to Windows PowerShell forces two-step setup with no one-click copy button.
@@ -320,29 +404,86 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     })
     expect(findButtonByText(m.workspaces_connectCopyWithCode())).toBeNull()
     expect(document.body.textContent).toContain(m.workspaces_connectWindowsManualRequired())
-    expect(document.body.innerHTML).not.toContain('mc_enr_')
+    expect(document.body.innerHTML).not.toContain(VALID_TOKEN)
 
     // Switch back to POSIX and perform the single copy.
     await act(async () => {
       findButtonByText(m.workspaces_platformPosix())!.click()
     })
-    vi.useFakeTimers()
-    await act(async () => {
-      findButtonByText(m.workspaces_connectCopyWithCode())!.click()
-      await Promise.resolve()
-    })
-    expect(written).toHaveLength(1)
-    expect(written[0]).toContain(VALID_TOKEN)
-    expect(document.body.innerHTML).not.toContain('mc_enr_')
-
-    // Advance timer so GetConnectStatus poll observes REDEEMED -> transitions to Connecting view.
-    // REDEEMED must NOT report connected while the registered workspace is still OFFLINE.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(2_100)
-    })
-    expect(document.body.textContent).toContain(m.workspaces_connectConnecting())
-    expect(document.body.textContent).not.toContain(m.workspaces_connectSuccess())
+    if (mode === 'exchange deadline') {
+      // Browser clock passes the exchange deadline while a redeemed response is still in flight.
+      vi.setSystemTime(Date.now() + 6000)
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+      expect(findButtonByText(m.workspaces_connectCopyWithCode())?.disabled).toBe(true)
+      expect(safeSessionGet(PORTAL_HANDLE)).not.toBeNull()
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    } else {
+      await act(async () => {
+        findButtonByText(m.workspaces_connectCopyWithCode())!.click()
+        await Promise.resolve()
+      })
+    }
+    if (mode === 'copy' || regenerate) {
+      expect(written).toHaveLength(1)
+      expect(written[0]).toContain(VALID_TOKEN)
+      expect(written[0]).toContain('\\printf')
+      if (regenerate) {
+        if (mode === 'regeneration success') {
+          await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+          expect(workspacePairingClient.getPortalEnrollment).toHaveBeenCalledTimes(2)
+          vi.mocked(workspacePairingClient.createPortalEnrollment).mockResolvedValueOnce(issue('wen_new'))
+          vi.mocked(workspacePairingClient.cancelPortalEnrollment).mockRejectedValueOnce(new Error('timeout'))
+        } else {
+          vi.mocked(workspacePairingClient.createPortalEnrollment).mockRejectedValueOnce(
+            mode === 'regeneration timeout' ? new Error('timeout') : { code: 'resource_exhausted', status: 429 },
+          )
+        }
+        await act(async () => { findButtonByText(m.workspaces_connectRegenerate())!.click() })
+        if (mode === 'regeneration success') {
+          expect(workspacePairingClient.getPortalEnrollment).toHaveBeenCalledTimes(3)
+          expect(workspacePairingClient.cancelPortalEnrollment).toHaveBeenCalledOnce()
+          expect(workspacePairingClient.cancelPortalEnrollment).toHaveBeenCalledWith(
+            { enrollmentId: 'wen_new' }, expect.anything(),
+          )
+          expect(document.body.textContent).toContain('ABCD-EFGH')
+          await act(async () => { oldPoll.resolve(snapshot(State.ISSUED)) })
+        } else {
+          expect(workspacePairingClient.getPortalEnrollment).toHaveBeenCalledTimes(2)
+        }
+        expect(workspacePairingClient.getPortalEnrollment).toHaveBeenLastCalledWith(
+          { enrollmentId: handle.enrollmentId }, expect.anything(),
+        )
+        expect(JSON.parse(safeSessionGet(PORTAL_HANDLE)!)).toEqual(handle)
+        if (mode === 'regeneration throttled') {
+          expect(findButtonByText(m.common_copied())?.disabled).toBe(true)
+        }
+      }
+      if (mode === 'copy' || mode === 'regeneration throttled') {
+        await act(async () => { await vi.advanceTimersByTimeAsync(2100) })
+      }
+    } else {
+      expect(written).toHaveLength(0)
+    }
+    expect(document.body.innerHTML).not.toContain(VALID_TOKEN)
+    expect(findButtonByText(m.workspaces_connectCopyWithCode())).toBeNull()
+    expect(document.body.textContent).toContain('ABCD-EFGH')
     expect(document.body.textContent).toContain('Lab Studio')
+    expect(document.body.textContent).toContain(workdir)
+    expect(document.body.textContent).toContain(m.workspaces_portalApprovalWarning())
+    expect(document.body.textContent).not.toContain(m.workspaces_portalApprovalShared())
+    expect(workspacePairingClient.decidePortalEnrollment).not.toHaveBeenCalled()
+    await act(async () => { findButtonByText(m.workspaces_portalApprovalApprove())!.click() })
+    expect(document.body.textContent).toContain(m.workspaces_connectConnecting())
+    expect(document.body.textContent).not.toContain(workdir)
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(workspaceClient.getWorkspace).not.toHaveBeenCalled()
+    expect(safeSessionGet(PORTAL_HANDLE)).not.toBeNull()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(safeSessionGet(PORTAL_HANDLE)).toBeNull()
+    expect(workspaceClient.getWorkspace).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).not.toContain(m.workspaces_connectSuccess())
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000) })
+    expect(document.body.textContent).not.toContain(m.workspaces_connectSuccess())
 
     // Advance timer so getWorkspace poll observes ONLINE -> confirms Workspace connected and refreshes list.
     await act(async () => {
@@ -350,6 +491,192 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     })
     expect(document.body.textContent).toContain(m.workspaces_connectSuccess())
     expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(document.URL).toBe(originalUrl)
+    expect(workspacePairingClient.createPortalEnrollment).toHaveBeenCalledTimes(regenerate ? 2 : 1)
+    expect(open).not.toHaveBeenCalled()
+    open.mockRestore()
+  })
+
+  it('keeps an open connect dialog offline even if the workspace disappears from subsequent list pages', async () => {
+    vi.useFakeTimers()
+    try {
+      queryClient.setQueryData(authKeys.me(), { id: 'usr_1', email: 'alice@example.com' })
+      setCurrentTeamId('tnt_1')
+      vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(
+        create(GetCurrentTenantResponseSchema, {
+          tenant: { id: 'tnt_1', displayName: 'Acme', slug: 'acme', status: 'ACTIVE', suspended: false },
+          myRole: 'MEMBER',
+          permissions: ['workspace:use'],
+        }),
+      )
+      const otherOnline = create(WorkspaceSchema, {
+        id: 'wrk_other',
+        name: 'Other Online Box',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.ONLINE, os: 'linux', arch: 'arm64' },
+      })
+      const targetOnline = create(WorkspaceSchema, {
+        id: 'wks_new',
+        name: 'Connected Box',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.ONLINE, os: 'linux', arch: 'arm64' },
+      })
+      const targetOffline = create(WorkspaceSchema, {
+        id: 'wks_new',
+        name: 'Connected Box',
+        lifecycle: WorkspaceLifecycle.REGISTERED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.OFFLINE, os: 'linux', arch: 'arm64' },
+      })
+      vi.mocked(workspaceClient.listWorkspaces)
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [otherOnline] }))
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [otherOnline, targetOnline] }))
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [otherOnline, targetOffline] }))
+        .mockResolvedValue(create(ListWorkspacesResponseSchema, { items: [otherOnline] }))
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockResolvedValueOnce(snapshot(State.COMPLETE))
+      vi.mocked(workspaceClient.getWorkspace).mockResolvedValueOnce(
+        create(GetWorkspaceResponseSchema, { workspace: targetOnline }),
+      )
+      safeSessionSet(PORTAL_HANDLE, JSON.stringify(handle))
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockReset()
+      vi.mocked(workspacePairingClient.getPortalEnrollment)
+        .mockResolvedValueOnce(snapshot(State.CLAIMED_BOUND))
+        .mockResolvedValueOnce(snapshot(State.COMPLETE))
+
+      await act(async () => {
+        root.render(<QueryClientProvider client={queryClient}><WorkspacesSettingsPage /></QueryClientProvider>)
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_100) })
+
+      const m = getMessages('en')
+      const dialog = () => document.querySelector('[role="dialog"]')!
+      expect(dialog().textContent).toContain(m.workspaces_connectSuccess())
+
+      // Next 5s poll observes target OFFLINE while another workspace remains online.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
+      expect(dialog().textContent).not.toContain(m.workspaces_connectSuccess())
+      expect(dialog().textContent).toContain(m.workspaces_statusOffline())
+
+      // Target disappears from the page (deleted or paged off); dialog must NOT revert to connected success.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
+      expect(dialog().textContent).not.toContain(m.workspaces_connectSuccess())
+      expect(dialog().textContent).toContain(m.workspaces_statusOffline())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([State.AWAITING_APPROVAL, State.APPROVED, State.CLAIMED_BOUND, State.DENIED])(
+    'restores only after server verification for state %s, then fences rapid team switches', async (state) => {
+      safeSessionSet(PORTAL_HANDLE, JSON.stringify(handle))
+      vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(create(GetCurrentTenantResponseSchema, {
+        tenant: { id: handle.tenantId }, permissions: ['workspace:use'],
+      }))
+      vi.mocked(workspaceClient.listWorkspaces).mockResolvedValue(create(ListWorkspacesResponseSchema))
+      const pending = Promise.withResolvers<ReturnType<typeof snapshot>>()
+      vi.mocked(workspacePairingClient.getPortalEnrollment).mockReturnValueOnce(pending.promise)
+      await act(async () => {
+        root.render(<QueryClientProvider client={queryClient}><WorkspacesSettingsPage /></QueryClientProvider>)
+      })
+      await vi.waitFor(() => expect(workspacePairingClient.getPortalEnrollment).toHaveBeenCalledOnce())
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      await act(async () => { pending.resolve(snapshot(state)) })
+      if (state === State.DENIED) {
+        expect(safeSessionGet(PORTAL_HANDLE)).toBeNull()
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+        return
+      }
+      const m = getMessages('en')
+      const text = state === State.AWAITING_APPROVAL ? workdir : m.workspaces_connectConnecting()
+      await vi.waitFor(() => expect(document.body.textContent).toContain(text))
+      act(() => {
+        setCurrentTeamId('tnt_2')
+        expect(safeSessionGet(PORTAL_HANDLE)).toBeNull()
+        setCurrentTeamId(handle.tenantId)
+      })
+      expect(document.body.textContent).not.toContain(text)
+    },
+  )
+
+  it.each([WorkspaceOwnerScope.TENANT, WorkspaceOwnerScope.USER])(
+    'restores issued scope %s without inventing locked settings and requires confirmation', async (ownerScope) => {
+      safeSessionSet(PORTAL_HANDLE, JSON.stringify(handle))
+      vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(create(GetCurrentTenantResponseSchema, {
+        tenant: { id: handle.tenantId }, permissions: ['workspace:use', 'workspace:manage'],
+      }))
+      vi.mocked(workspaceClient.listWorkspaces).mockResolvedValue(create(ListWorkspacesResponseSchema))
+      const recovery = Promise.withResolvers<ReturnType<typeof snapshot>>()
+      vi.mocked(workspacePairingClient.getPortalEnrollment)
+        .mockReturnValueOnce(recovery.promise)
+        .mockResolvedValue(snapshot(State.ISSUED, ownerScope))
+      vi.mocked(workspacePairingClient.createPortalEnrollment).mockRejectedValueOnce({ status: 503 })
+      await act(async () => {
+        root.render(<QueryClientProvider client={queryClient}><WorkspacesSettingsPage /></QueryClientProvider>)
+      })
+      const m = getMessages('en')
+      await vi.waitFor(() => expect(workspacePairingClient.getPortalEnrollment).toHaveBeenCalledOnce())
+      await act(async () => { recovery.resolve(snapshot(State.ISSUED, ownerScope)) })
+      await act(async () => { findButtonByText(m.workspaces_connectButton(), container)!.click() })
+      const scope = ownerScope === WorkspaceOwnerScope.TENANT
+        ? m.workspaces_connectScopeTenantOption() : m.workspaces_connectScopeUserOption()
+      expect(document.body.textContent).toContain(m.workspaces_portalApprovalConfirmScope({ scope }))
+      expect(document.body.textContent).toContain(m.workspaces_portalApprovalRestoreIssued())
+      for (const id of ['workspace-connect-name', 'workspace-connect-workdir']) {
+        const input = document.getElementById(id) as HTMLInputElement
+        expect(input.disabled).toBe(false)
+        expect(input.value).toBe('')
+      }
+      const regenerate = findButtonByText(m.workspaces_connectRegenerate())!
+      expect(regenerate.disabled).toBe(true)
+      expect(workspacePairingClient.createPortalEnrollment).not.toHaveBeenCalled()
+      const confirm = document.querySelector<HTMLInputElement>('form input[type="checkbox"]')!
+      await act(async () => { confirm.click() })
+      expect(confirm.checked).toBe(true)
+      expect(regenerate.disabled).toBe(false)
+      const selector = document.getElementById('workspace-connect-scope')!
+      expect(selector.textContent).toContain(scope)
+      const shared = ownerScope === WorkspaceOwnerScope.TENANT
+      const nextScope = shared ? m.workspaces_connectScopeUserOption() : m.workspaces_connectScopeTenantOption()
+      await act(async () => {
+        selector.focus()
+        selector.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      })
+      const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+        .find((item) => item.textContent?.includes(nextScope))!
+      await act(async () => { option.click() })
+      expect(selector.textContent).toContain(nextScope)
+      expect(document.body.textContent).toContain(`${m.workspaces_connectScopeLabel()}: ${scope}`)
+      expect(confirm.checked).toBe(false)
+      expect(regenerate.disabled).toBe(true)
+      await act(async () => { confirm.click() })
+      expect(regenerate.disabled).toBe(false)
+      await act(async () => { regenerate.click() })
+      expect(workspacePairingClient.createPortalEnrollment).toHaveBeenCalledWith(
+        { ownerScope: shared ? WorkspaceOwnerScope.USER : WorkspaceOwnerScope.TENANT, displayName: '', workdir: '' },
+        expect.anything(),
+      )
+      expect(document.body.textContent).toContain(m.workspaces_portalApprovalMaintenance())
+      expect(JSON.parse(safeSessionGet(PORTAL_HANDLE)!)).toEqual(handle)
+    },
+  )
+
+  it('discards an account mismatch without querying the saved enrollment', async () => {
+    safeSessionSet(PORTAL_HANDLE, JSON.stringify({ ...handle, actorId: 'usr_other' }))
+    vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(create(GetCurrentTenantResponseSchema, {
+      tenant: { id: handle.tenantId }, permissions: ['workspace:use'],
+    }))
+    vi.mocked(workspaceClient.listWorkspaces).mockResolvedValue(create(ListWorkspacesResponseSchema))
+    await act(async () => {
+      root.render(<QueryClientProvider client={queryClient}><WorkspacesSettingsPage /></QueryClientProvider>)
+    })
+    await vi.waitFor(() => expect(safeSessionGet(PORTAL_HANDLE)).toBeNull())
+    expect(workspacePairingClient.getPortalEnrollment).not.toHaveBeenCalled()
   })
 
   it('indexes workspaces in settings search and redacts workspace secrets in localized toast errors', () => {
@@ -398,7 +725,7 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       })
 
     const en = getMessages('en')
-    expect(en.workspaces_connectConnecting()).toContain('Workspace registered')
+    expect(en.workspaces_connectConnecting()).toContain('Approved')
     expect(en.workspaces_disableDescription()).toContain('session bindings are kept')
     expect(en.workspaces_deleteDescription()).toContain('revokes its active session binding')
     expect(en.errors_workspace_credential_required()).not.toContain('machine credential')

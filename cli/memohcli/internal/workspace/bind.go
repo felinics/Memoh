@@ -505,6 +505,9 @@ func sanitizePromptField(raw string) string {
 	if trimmed == "" {
 		return "unknown"
 	}
+	if ContainsSecretMarker(trimmed) {
+		return "[hidden]"
+	}
 	for _, r := range trimmed {
 		if !unicode.IsPrint(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
 			return "[hidden]"
@@ -826,7 +829,7 @@ func executeWorkspaceBind(
 	}
 	credID := strings.TrimSpace(bindResp.GetCredentialId())
 	respWorkspaceID := strings.TrimSpace(bindResp.GetWorkspaceId())
-	if credID == "" || !bindResp.GetBound() || respWorkspaceID != pinned.workspaceID {
+	if credID == "" || ContainsSecretMarker(credID) || !bindResp.GetBound() || respWorkspaceID != pinned.workspaceID {
 		return BindSessionResult{}, &BindError{
 			Stage: BindStageRemoteConfirm,
 			Err:   clikit.Configf("server did not confirm workspace native session binding"),
@@ -880,6 +883,9 @@ func InspectRemoteBindTarget(
 		return RemoteBindSnapshot{}, err
 	}
 	expectedScope := bindingResp.GetOwnerScope()
+	if ContainsSecretMarker(bindingResp.GetCredentialId()) {
+		return RemoteBindSnapshot{}, ErrBindTargetMismatch
+	}
 	if expectedScope == workspacev1.WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED {
 		expectedScope = ws.GetOwnerScope()
 	}

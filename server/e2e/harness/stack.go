@@ -20,6 +20,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam"
 	iampub "github.com/felinics/memoh/v2/server/domains/iam/public"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/domains/workspace"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
@@ -84,6 +85,7 @@ type ossAppOptions struct {
 	plainHTTP                bool
 	noviceOSSDefaults        bool
 	configMutators           []func(*bootstrap.APIConfig)
+	workspaceConfig          *workspace.Config
 	registerEventSubscribers []func(*events.SubscriberRegistry)
 }
 
@@ -136,6 +138,11 @@ func WithAgentWorker() OSSAppOption {
 	return func(o *ossAppOptions) {
 		o.withAgentWorker = true
 	}
+}
+
+// WithWorkspaceConfig supplies the standalone host's workspace release policy.
+func WithWorkspaceConfig(c workspace.Config) OSSAppOption {
+	return func(o *ossAppOptions) { o.workspaceConfig = &c }
 }
 
 // WithConfigMutator registers a callback to customize bootstrap.APIConfig before assembly and server startup.
@@ -229,6 +236,11 @@ func StartOSSApp(t *testing.T, opts ...OSSAppOption) *OSSApp {
 	configureOSSAppStack(t, &stack, cfg)
 
 	deps := OpenAPI(t, stack.API)
+	if cfg.workspaceConfig != nil {
+		deps.Workspace = cfg.workspaceConfig
+		// The API host borrows the worker pool only to assume role_system_ro.
+		deps.SystemReader = stack.DB.OpenRolePool(t, dbtest.RoleWorker, testRolePoolMaxConns)
+	}
 	modes := flags.NewStore(nil, nil)
 	deps.FlagStore = modes
 

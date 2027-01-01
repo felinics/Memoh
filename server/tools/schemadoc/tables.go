@@ -246,6 +246,11 @@ func isRowLevelSecurityTail(tokens []sqllex.Token) bool {
 }
 
 func applyAlterTableAdd(tbl *TableSchema, rest []sqllex.Token) {
+	// ADD UNIQUE USING INDEX adopts an existing unique index. Its key is
+	// already in the catalog; "unique" is not a new column of type "using".
+	if sqllex.IsWord(rest, 0, "unique") && sqllex.IsWord(rest, 1, "using") && sqllex.IsWord(rest, 2, "index") {
+		return
+	}
 	if isTableConstraintStart(rest) {
 		if cs := parseTableConstraint(tbl, rest, ""); cs != nil {
 			addOrReplaceConstraint(tbl, cs)

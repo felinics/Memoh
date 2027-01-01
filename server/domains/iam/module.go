@@ -346,8 +346,10 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		WebAuthn: wa, Sessions: w.sessions, Security: w.security,
 		Mailer: w.mailer, Rates: w.rates, Metrics: w.metrics, Locale: w.deps.LocaleMatcher, Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
 	})
+	nativeSvc := wireNativeSessionService(w)
 	credSvc := credential.New(credential.Deps{
-		Tx: w.infra.tenantTx, GlobalTx: w.infra.globalTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
+		RevokeUnconfirmed: nativeSvc.RevokeUnconfirmedEnrollmentSession,
+		Tx:                w.infra.tenantTx, GlobalTx: w.infra.globalTx, GlobalRead: w.infra.globalRead, GlobalExec: w.infra.globalExec,
 		Store: w.store, NegCache: w.infra.negCache,
 		Sessions: w.sessions, Security: w.security, Policy: w.policy, Metrics: w.metrics, CursorSealer: w.deps.CursorSealer,
 		Logger: w.deps.Logger, Clock: w.clock, Settings: w.custSettings,
@@ -368,7 +370,7 @@ func wireServices(w serviceWiringDeps) wiredServices {
 		credential:    credSvc,
 		identity:      identitySvc,
 		federation:    wireFederationService(w, ceremonies, factorSvc, credSvc, identitySvc),
-		nativeSession: wireNativeSessionService(w),
+		nativeSession: nativeSvc,
 		directory:     wireDirectoryService(w, memberRevoker),
 	}
 }
@@ -397,6 +399,8 @@ func wireFederationService(
 
 func wireNativeSessionService(w serviceWiringDeps) *nativesession.Service {
 	return nativesession.New(nativesession.Deps{
+		SystemReader:     w.infra.sysReader,
+		PortalEnrollment: w.deps.Extension.PortalEnrollment,
 		Store:            w.store,
 		Sessions:         w.sessions,
 		NativeRevoker:    w.nativeRevoker,
@@ -763,6 +767,16 @@ func (m *Module) TenantLifecycleTxReader() iamspi.TenantLifecycleTxReader {
 // to verify parent native sessions and bind or clear link_tenant_id in canonical lock order.
 func (m *Module) NativeSessionLinkCoordinator() iamspi.NativeSessionLinkCoordinator {
 	return m.nativeSessionSvc
+}
+
+// EnrollmentSessionVerifier verifies browser and reuse candidates in the caller's read scope.
+func (m *Module) EnrollmentSessionVerifier() iamspi.EnrollmentSessionVerifier {
+	return m.nativeSessionSvc
+}
+
+// ReapExpiredPendingConfirmations revokes a bounded batch of unconfirmed new sessions.
+func (m *Module) ReapExpiredPendingConfirmations(ctx context.Context, limit int) error {
+	return m.nativeSessionSvc.ReapExpiredPendingConfirmations(ctx, limit)
 }
 
 // NativeLinkTicketResolver returns the short-lived LINK-audience ticket verifier for Workspace Link v8 handshakes.

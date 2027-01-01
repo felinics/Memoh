@@ -24,6 +24,15 @@ const (
 // reflection-formatted method names, remove the leading slash and convert the remaining slash to a
 // period.
 const (
+	// NativeSessionServiceClaimWorkspaceEnrollmentProcedure is the procedure name of the
+	// NativeSessionService's ClaimWorkspaceEnrollment RPC.
+	NativeSessionServiceClaimWorkspaceEnrollmentProcedure = "/memoh.iam.v1.NativeSessionService/ClaimWorkspaceEnrollment"
+	// NativeSessionServiceClaimWorkspaceEnrollmentReuseProcedure is the procedure name of the
+	// NativeSessionService's ClaimWorkspaceEnrollmentReuse RPC.
+	NativeSessionServiceClaimWorkspaceEnrollmentReuseProcedure = "/memoh.iam.v1.NativeSessionService/ClaimWorkspaceEnrollmentReuse"
+	// NativeSessionServiceCompleteWorkspaceEnrollmentProcedure is the procedure name of the
+	// NativeSessionService's CompleteWorkspaceEnrollment RPC.
+	NativeSessionServiceCompleteWorkspaceEnrollmentProcedure = "/memoh.iam.v1.NativeSessionService/CompleteWorkspaceEnrollment"
 	// NativeSessionServiceStartNativeLoginProcedure is the procedure name of the NativeSessionService's
 	// StartNativeLogin RPC.
 	NativeSessionServiceStartNativeLoginProcedure = "/memoh.iam.v1.NativeSessionService/StartNativeLogin"
@@ -51,6 +60,27 @@ const (
 )
 
 var (
+	nativeSessionServiceClaimWorkspaceEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_native_session_proto.Services().ByName("NativeSessionService").Methods().ByName("ClaimWorkspaceEnrollment"),
+			Procedure:  NativeSessionServiceClaimWorkspaceEnrollmentProcedure,
+		}
+	})
+	nativeSessionServiceClaimWorkspaceEnrollmentReuseSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_native_session_proto.Services().ByName("NativeSessionService").Methods().ByName("ClaimWorkspaceEnrollmentReuse"),
+			Procedure:  NativeSessionServiceClaimWorkspaceEnrollmentReuseProcedure,
+		}
+	})
+	nativeSessionServiceCompleteWorkspaceEnrollmentSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_memoh_iam_v1_native_session_proto.Services().ByName("NativeSessionService").Methods().ByName("CompleteWorkspaceEnrollment"),
+			Procedure:  NativeSessionServiceCompleteWorkspaceEnrollmentProcedure,
+		}
+	})
 	nativeSessionServiceStartNativeLoginSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -112,6 +142,12 @@ var (
 
 // NativeSessionServiceClient is a client for the memoh.iam.v1.NativeSessionService service.
 type NativeSessionServiceClient interface {
+	// Anonymous PKCE claim of an approved new session and registration.
+	ClaimWorkspaceEnrollment(context.Context, *v1.ClaimWorkspaceEnrollmentRequest) (*v1.ClaimWorkspaceEnrollmentResponse, error)
+	// The original native root grant and the PKCE verifier are both required.
+	ClaimWorkspaceEnrollmentReuse(context.Context, *v1.ClaimWorkspaceEnrollmentReuseRequest) (*v1.ClaimWorkspaceEnrollmentReuseResponse, error)
+	// Confirm the caller's exact binding after the first acknowledged Link heartbeat.
+	CompleteWorkspaceEnrollment(context.Context, *v1.CompleteWorkspaceEnrollmentRequest) (*v1.CompleteWorkspaceEnrollmentResponse, error)
 	// StartNativeLogin starts an anonymous RFC 8628 + PKCE native device login ceremony.
 	StartNativeLogin(context.Context, *v1.StartNativeLoginRequest) (*v1.StartNativeLoginResponse, error)
 	// InspectNativeLogin inspects a pending native login request for an authenticated browser customer.
@@ -139,6 +175,12 @@ func NewNativeSessionServiceClient(client *connect.Client) NativeSessionServiceC
 // NativeSessionServiceHandler is an implementation of the memoh.iam.v1.NativeSessionService
 // service.
 type NativeSessionServiceHandler interface {
+	// Anonymous PKCE claim of an approved new session and registration.
+	ClaimWorkspaceEnrollment(context.Context, *v1.ClaimWorkspaceEnrollmentRequest) (*v1.ClaimWorkspaceEnrollmentResponse, error)
+	// The original native root grant and the PKCE verifier are both required.
+	ClaimWorkspaceEnrollmentReuse(context.Context, *v1.ClaimWorkspaceEnrollmentReuseRequest) (*v1.ClaimWorkspaceEnrollmentReuseResponse, error)
+	// Confirm the caller's exact binding after the first acknowledged Link heartbeat.
+	CompleteWorkspaceEnrollment(context.Context, *v1.CompleteWorkspaceEnrollmentRequest) (*v1.CompleteWorkspaceEnrollmentResponse, error)
 	// StartNativeLogin starts an anonymous RFC 8628 + PKCE native device login ceremony.
 	StartNativeLogin(context.Context, *v1.StartNativeLoginRequest) (*v1.StartNativeLoginResponse, error)
 	// InspectNativeLogin inspects a pending native login request for an authenticated browser customer.
@@ -162,6 +204,9 @@ type NativeSessionServiceHandler interface {
 func RegisterNativeSessionServiceHandler(server *connect.Server, svc NativeSessionServiceHandler) {
 	adapter := nativeSessionServiceHandler{svc: svc}
 	server.Register(
+		connect.Method{Spec: nativeSessionServiceClaimWorkspaceEnrollmentSpec(), Handler: adapter.claimWorkspaceEnrollment},
+		connect.Method{Spec: nativeSessionServiceClaimWorkspaceEnrollmentReuseSpec(), Handler: adapter.claimWorkspaceEnrollmentReuse},
+		connect.Method{Spec: nativeSessionServiceCompleteWorkspaceEnrollmentSpec(), Handler: adapter.completeWorkspaceEnrollment},
 		connect.Method{Spec: nativeSessionServiceStartNativeLoginSpec(), Handler: adapter.startNativeLogin},
 		connect.Method{Spec: nativeSessionServiceInspectNativeLoginSpec(), Handler: adapter.inspectNativeLogin},
 		connect.Method{Spec: nativeSessionServiceApproveNativeLoginSpec(), Handler: adapter.approveNativeLogin},
@@ -175,6 +220,18 @@ func RegisterNativeSessionServiceHandler(server *connect.Server, svc NativeSessi
 
 // UnimplementedNativeSessionServiceHandler returns CodeUnimplemented from all methods.
 type UnimplementedNativeSessionServiceHandler struct{}
+
+func (UnimplementedNativeSessionServiceHandler) ClaimWorkspaceEnrollment(context.Context, *v1.ClaimWorkspaceEnrollmentRequest) (*v1.ClaimWorkspaceEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollment is not implemented")
+}
+
+func (UnimplementedNativeSessionServiceHandler) ClaimWorkspaceEnrollmentReuse(context.Context, *v1.ClaimWorkspaceEnrollmentReuseRequest) (*v1.ClaimWorkspaceEnrollmentReuseResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollmentReuse is not implemented")
+}
+
+func (UnimplementedNativeSessionServiceHandler) CompleteWorkspaceEnrollment(context.Context, *v1.CompleteWorkspaceEnrollmentRequest) (*v1.CompleteWorkspaceEnrollmentResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.NativeSessionService.CompleteWorkspaceEnrollment is not implemented")
+}
 
 func (UnimplementedNativeSessionServiceHandler) StartNativeLogin(context.Context, *v1.StartNativeLoginRequest) (*v1.StartNativeLoginResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.iam.v1.NativeSessionService.StartNativeLogin is not implemented")
@@ -210,6 +267,30 @@ func (UnimplementedNativeSessionServiceHandler) RevokeNativeSession(context.Cont
 
 type nativeSessionServiceClient struct {
 	client *connect.Client
+}
+
+func (c *nativeSessionServiceClient) ClaimWorkspaceEnrollment(ctx context.Context, req *v1.ClaimWorkspaceEnrollmentRequest) (*v1.ClaimWorkspaceEnrollmentResponse, error) {
+	var res v1.ClaimWorkspaceEnrollmentResponse
+	if err := c.client.CallUnary(ctx, nativeSessionServiceClaimWorkspaceEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nativeSessionServiceClient) ClaimWorkspaceEnrollmentReuse(ctx context.Context, req *v1.ClaimWorkspaceEnrollmentReuseRequest) (*v1.ClaimWorkspaceEnrollmentReuseResponse, error) {
+	var res v1.ClaimWorkspaceEnrollmentReuseResponse
+	if err := c.client.CallUnary(ctx, nativeSessionServiceClaimWorkspaceEnrollmentReuseSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *nativeSessionServiceClient) CompleteWorkspaceEnrollment(ctx context.Context, req *v1.CompleteWorkspaceEnrollmentRequest) (*v1.CompleteWorkspaceEnrollmentResponse, error) {
+	var res v1.CompleteWorkspaceEnrollmentResponse
+	if err := c.client.CallUnary(ctx, nativeSessionServiceCompleteWorkspaceEnrollmentSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
 }
 
 func (c *nativeSessionServiceClient) StartNativeLogin(ctx context.Context, req *v1.StartNativeLoginRequest) (*v1.StartNativeLoginResponse, error) {
@@ -277,6 +358,42 @@ func (c *nativeSessionServiceClient) RevokeNativeSession(ctx context.Context, re
 }
 
 type nativeSessionServiceHandler struct{ svc NativeSessionServiceHandler }
+
+func (h nativeSessionServiceHandler) claimWorkspaceEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimWorkspaceEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClaimWorkspaceEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nativeSessionServiceHandler) claimWorkspaceEnrollmentReuse(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ClaimWorkspaceEnrollmentReuseRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ClaimWorkspaceEnrollmentReuse(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h nativeSessionServiceHandler) completeWorkspaceEnrollment(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CompleteWorkspaceEnrollmentRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CompleteWorkspaceEnrollment(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
 
 func (h nativeSessionServiceHandler) startNativeLogin(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
 	var req v1.StartNativeLoginRequest

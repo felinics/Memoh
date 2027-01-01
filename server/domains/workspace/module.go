@@ -80,11 +80,12 @@ type Dependencies struct {
 	// By default the same process serves unary operations and connections.
 	Role app.Role
 	// Forwarding pins the trusted holders and, on connection hosts, callers.
-	Forwarding *wsspi.Forwarding
-	Redis      *redis.Client
-	Workload   config.Secret
-	Pool       *db.Pool
-	TenantTx   db.TenantTransactor
+	Forwarding   *wsspi.Forwarding
+	Redis        *redis.Client
+	Workload     config.Secret
+	Pool         *db.Pool
+	TenantTx     db.TenantTransactor
+	SystemReader db.SystemReadRunner
 	// Tenants reports membership guards and authoritative tenant lifecycle state.
 	Tenants wsspi.TenantReader
 	// Credentials rechecks previously authenticated customer credentials during managed tool execution.
@@ -116,6 +117,7 @@ type Module struct {
 	holder           *linktransport.HolderRPC
 	registry         *registry.Service
 	credentialSvc    *credential.Service
+	portalRoutes     *daemon.Client
 	execution        public.API
 	toolAuth         ScopedCredentialAuthenticator
 	nativeLinkAuth   CredentialAuthenticator
@@ -461,6 +463,21 @@ func (m *Module) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.Ro
 	m.RegisterStreams(reg, router)
 }
 
+// SetEnrollmentSessionVerifier connects IAM before the pairing handler starts serving.
+func (m *Module) SetEnrollmentSessionVerifier(v wsspi.EnrollmentSessionVerifier) {
+	if m != nil && m.pairingSvc != nil {
+		m.pairingSvc.SetEnrollmentSessionVerifier(v)
+	}
+}
+
+// ReapExpiredPortalApprovals scrubs a bounded batch on the business host.
+func (m *Module) ReapExpiredPortalApprovals(ctx context.Context, limit int) error {
+	if m == nil || !m.business || m.pairingSvc == nil {
+		return errors.New("workspace: portal reaper requires a business host")
+	}
+	return m.pairingSvc.ReapExpiredPortalApprovals(ctx, limit)
+}
+
 // RegisterBusiness mounts registrations, credentials, pairing, and execution summaries.
 func (m *Module) RegisterBusiness(reg *rpckit.ServiceRegistrar, router *httpkit.Router) {
 	if m.business {
@@ -552,6 +569,7 @@ func (m *Module) assemble(cfg Config, deps Dependencies, base *shared.Base, glob
 		Environment: env,
 	})
 	m.credentialSvc = credentials
+	m.portalRoutes = client
 	if m.business {
 		m.nativeBinding = transport.NewNativeBindingHandler(credentials)
 	}
@@ -600,7 +618,10 @@ func (m *Module) assemblePairing(cfg Config, deps Dependencies, base *shared.Bas
 	m.pairingSvc = pairing.New(pairing.Dependencies{
 		Base: base, Tenants: deps.Tenants, Environment: env, Limiter: redis.NewRateLimiter(deps.Redis),
 		GlobalRead: globalRead, PublicBaseURL: deps.PublicBaseURL,
-		ClientDownloadBaseURL: cfg.ClientDownloadBaseURL,
+		ClientDownloadBaseURL:          cfg.ClientDownloadBaseURL,
+		SystemReader:                   deps.SystemReader,
+		PortalApprovalRolloutMode:      cfg.PortalApprovalRolloutMode,
+		PortalApprovalMinClientVersion: cfg.PortalApprovalMinClientVersion,
 	})
 	// Connection hosts return secret-free agent connect guidance but never serve the public pairing API.
 	if m.business {

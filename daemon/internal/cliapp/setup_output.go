@@ -34,7 +34,7 @@ func (c setupCard) warn(out io.Writer) {
 func (c setupCard) heading(style func(string, string) string) string {
 	status, color := "◌ Starting", "33"
 	if c.localReady {
-		status, color = "◌ Standby (awaiting bind)", "33"
+		status, color = "◌ Connecting", "33"
 	}
 	room := cardWidth - utf8.RuneCountInString(status)
 	name, rest, n := takeColumns(c.name, room-3)
@@ -60,7 +60,7 @@ func (c setupCard) print(out io.Writer) {
 	edge := strings.Repeat("─", cardWidth+4)
 	line := func(text string) { _, _ = fmt.Fprintf(out, "  │  %s  │\n", text) }
 	blank := strings.Repeat(" ", cardWidth)
-	_, _ = fmt.Fprintf(out, "\n  %s\n\n  %s\n\n  ╭%s╮\n", style("1", "Memoh Setup"), style("32", "✓ Installation complete"), edge)
+	_, _ = fmt.Fprintf(out, "\n  %s\n\n  %s\n\n  ╭%s╮\n", style("1", "Memoh Setup"), style("32", "✓ Registration saved"), edge)
 	line(blank)
 	line(c.heading(style))
 	line(blank)
@@ -116,8 +116,7 @@ func (c setupCard) printForegroundNotice(out io.Writer) {
 		_, _ = fmt.Fprintf(out, "Workspace ID: %s · Team: %s · Scope: %s\n",
 			displayValue(c.workspaceID), displayValue(c.tenantID), scopeLabelForTeam(c.team))
 	}
-	_, _ = fmt.Fprintln(out, "Running in foreground standby mode (auto-start disabled, manual updates). Keep this process managed by your terminal or supervisor.")
-	_, _ = fmt.Fprintln(out, "To bring this workspace online, run 'memoh config login --bind-workspace' in another terminal under the same OS account.")
+	_, _ = fmt.Fprintln(out, "Connecting in the foreground (auto-start disabled, manual updates). Keep this process running.")
 }
 
 func scopeLabelForTeam(team bool) string {
@@ -157,7 +156,7 @@ func (r registration) printDetails(out io.Writer) {
 }
 
 func displayValue(s string) string {
-	if !utf8.ValidString(s) || strings.Contains(s, "mc_enr_") || strings.Contains(s, "mc_wk_") ||
+	if !utf8.ValidString(s) || containsConfirmationSecret(s) ||
 		strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
 		return "[hidden]"
 	}

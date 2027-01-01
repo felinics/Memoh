@@ -93,6 +93,8 @@ type NativeSessionLinkCoordinator interface {
 // NativeSessionRevocationTarget identifies one revoked parent native session whose bound workspace
 // link credential must be revoked in the same database transaction.
 type NativeSessionRevocationTarget struct {
+	// PendingEnrollmentID is set only when revocation consumed an unconfirmed new session.
+	PendingEnrollmentID uuid.UUID
 	// SessionID identifies the revoked parent native session.
 	SessionID iampub.SessionID
 	// UserID identifies the owning customer user.

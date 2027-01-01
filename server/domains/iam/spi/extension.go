@@ -18,6 +18,8 @@ type Extension struct {
 	NativeSessionRevocationHooks []NativeSessionRevocationHook
 	// NativeLinkCredentialChecker is required to issue LINK tickets, but not API or CONNECTOR tickets.
 	NativeLinkCredentialChecker NativeLinkCredentialChecker
+	// PortalEnrollment coordinates workspace registration in the native session transaction.
+	PortalEnrollment PortalEnrollmentCoordinator
 	// IdentityProviders registers additional or custom external OAuth/OIDC identity providers.
 	IdentityProviders []IdentityProvider
 	// PermissionContributors contributes additional tenant, account, role, and lifeline RBAC rules.
@@ -60,6 +62,9 @@ func MergeExtensions(exts ...Extension) Extension {
 	for _, ext := range exts {
 		out.TenantAdmissionMiddlewares = MergeTenantAdmissionMiddlewares(out.TenantAdmissionMiddlewares, ext.TenantAdmissionMiddlewares)
 		out.appendHooks(ext)
+		if ext.PortalEnrollment != nil {
+			out.PortalEnrollment = ext.PortalEnrollment
+		}
 		if ext.NativeLinkCredentialChecker != nil {
 			out.NativeLinkCredentialChecker = ext.NativeLinkCredentialChecker
 		}

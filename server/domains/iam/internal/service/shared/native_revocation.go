@@ -76,6 +76,9 @@ func (c *NativeRevocationCoordinator) RevokeSingleSessionTx(
 		return store.RevokedSessionInfo{}, false, nil, delErr
 	}
 	targets := []iamspi.NativeSessionRevocationTarget{toRevocationTarget(revoked, ts)}
+	if err := c.consumePendingTx(ctx, tx, targets); err != nil {
+		return store.RevokedSessionInfo{}, false, nil, err
+	}
 	postCommits, hookErr := c.RunNativeRevocationHooksTx(ctx, tx, targets)
 	if hookErr != nil {
 		return store.RevokedSessionInfo{}, false, nil, hookErr
@@ -107,6 +110,9 @@ func (c *NativeRevocationCoordinator) RevokeOtherSessionsTx(
 		}
 	}
 	targets := collectSortedNativeTargets(revoked, ts)
+	if err := c.consumePendingTx(ctx, tx, targets); err != nil {
+		return nil, nil, err
+	}
 	for _, target := range targets {
 		if _, delErr := c.store.DeleteNativeTicketsBySession(ctx, tx, userID, target.SessionID.UUID()); delErr != nil {
 			return nil, nil, delErr
@@ -185,7 +191,20 @@ func (c *NativeRevocationCoordinator) RevokeAllNativeSessionsBeforeEraseTx(
 			return nil, nil, delErr
 		}
 	}
-	return revoked, collectSortedNativeTargets(revoked, ts), nil
+	targets := collectSortedNativeTargets(revoked, ts)
+	if err := c.consumePendingTx(ctx, tx, targets); err != nil {
+		return nil, nil, err
+	}
+	return revoked, targets, nil
+}
+
+// FinishRevokedConfirmationTx completes cleanup of an administratively revoked session.
+func (c *NativeRevocationCoordinator) FinishRevokedConfirmationTx(ctx context.Context, tx db.GlobalTx, p *store.PendingConfirmation, at time.Time) ([]iamspi.PostCommitFunc, error) {
+	targets := []iamspi.NativeSessionRevocationTarget{{UserID: p.UserID, SessionID: p.SessionID, LinkTenantID: p.TenantID, RevokedAt: at}}
+	if err := c.consumePendingTx(ctx, tx, targets); err != nil {
+		return nil, err
+	}
+	return c.RunNativeRevocationHooksTx(ctx, tx, targets)
 }
 
 // RunNativeRevocationHooksTx invokes all registered NativeSessionRevocationHooks in order for each
@@ -251,6 +270,35 @@ func (c *NativeRevocationCoordinator) ExecutePostCommits(ctx context.Context, ca
 		logger = c.logger
 	}
 	ExecutePostCommits(ctx, logger, callbacks)
+}
+
+// Consume companions before tenant locks. Administrative transactions lack
+// access to this table; the application reaper finishes those revoked parents.
+func (c *NativeRevocationCoordinator) consumePendingTx(ctx context.Context, tx db.GlobalTx, targets []iamspi.NativeSessionRevocationTarget) error {
+	for i, target := range targets {
+		if target.LinkTenantID.IsZero() {
+			continue
+		}
+		p, err := c.store.GetPendingConfirmation(ctx, tx, target.SessionID)
+		if err != nil {
+			return err
+		}
+		if p == nil {
+			continue
+		}
+		if p.UserID != target.UserID || p.TenantID != target.LinkTenantID || len(c.hooks) == 0 {
+			return NotConfigured("pending native session revocation")
+		}
+		deleted, err := c.store.DeletePendingConfirmation(ctx, tx, p.PortalCompletion)
+		if err != nil {
+			return err
+		}
+		if deleted == nil {
+			return NotConfigured("pending native session")
+		}
+		targets[i].PendingEnrollmentID = deleted.EnrollmentID
+	}
+	return nil
 }
 
 // ExecutePostCommits runs revocation notifications without aborting peers on failure.

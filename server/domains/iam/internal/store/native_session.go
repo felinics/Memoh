@@ -164,6 +164,9 @@ func (s *Store) ResolveNativeRootGrant(ctx context.Context, r db.GlobalReader, d
 	if err != nil {
 		return domain.NativeSessionRecord{}, sessionError(err, "failed to resolve native root grant")
 	}
+	if row.ConfirmationExpired {
+		return domain.NativeSessionRecord{}, &ExpiredConfirmationError{UserID: public.UserIDFromUUID(row.UserID), SessionID: public.SessionIDFromUUID(row.ID)}
+	}
 	return domain.NativeSessionRecord{
 		ID:                row.ID,
 		UserID:            public.UserIDFromUUID(row.UserID),
@@ -500,8 +503,13 @@ func (s *Store) resolveNativeTicketByHashBatched(
 	if rec.setupErr != nil {
 		return ResolvedNativeTicket{}, storeError(rec.setupErr, "failed to set native ticket scope")
 	}
-	out := toResolvedNativeTicket(row)
+	var out ResolvedNativeTicket
 	fnErr := sessionError(queryErr, "failed to resolve native ticket")
+	if queryErr == nil && row.ConfirmationExpired {
+		fnErr = &ExpiredConfirmationError{UserID: public.UserIDFromUUID(row.UserID), SessionID: public.SessionIDFromUUID(row.SessionID)}
+	} else if queryErr == nil {
+		out = toResolvedNativeTicket(row)
+	}
 	if rec.cleared {
 		return out, fnErr
 	}

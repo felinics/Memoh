@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"uuid"
 
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
@@ -19,6 +20,8 @@ import (
 )
 
 var _ wsspi.NativeSessionVerifier = nativeSessionVerifierAdapter{}
+
+type portalEnrollmentAdapter struct{ mod *workspace.Module }
 
 // nativeSessionVerifierAdapter bridges IAM's NativeSessionLinkCoordinator SPI to Workspace's
 // NativeSessionVerifier SPI without introducing any cross-domain imports or SQL.
@@ -106,6 +109,15 @@ func buildWorkspaceNativeRevocationHook(revoker wsspi.NativeBindingRevoker) iams
 		}
 		var revoked wsspi.RevokedNativeBinding
 		err := db.WithTenantScope(ctx, tx, target.LinkTenantID.UUID(), func(tenantCtx context.Context, tenantTx db.Tx) error {
+			if target.PendingEnrollmentID != uuid.Nil() {
+				pending, ok := revoker.(wsspi.PortalBindingRevoker)
+				if !ok {
+					return errors.New("bootstrap: missing pending enrollment revoker")
+				}
+				if err := pending.ExpirePendingBindingTx(tenantCtx, tenantTx, target.LinkTenantID, target.SessionID, target.PendingEnrollmentID); err != nil {
+					return err
+				}
+			}
 			var revErr error
 			revoked, revErr = revoker.RevokeNativeBindingTx(tenantCtx, tenantTx, target.LinkTenantID, target.SessionID, target.RevokedAt)
 			return revErr
@@ -143,6 +155,7 @@ func attachWorkspaceNativeHooks(iamExt *iamspi.Extension, workspaceMod *workspac
 	if iamExt == nil || workspaceMod == nil {
 		return
 	}
+	iamExt.PortalEnrollment = portalEnrollmentAdapter{workspaceMod}
 	if hook := buildWorkspaceNativeRevocationHook(workspaceMod.NativeBindingRevoker()); hook != nil {
 		iamExt.MemberAccessRevocationHooks = append([]iamspi.MemberAccessRevocationHook{buildWorkspaceMemberRevocationHook(workspaceMod.NativeBindingRevoker())}, iamExt.MemberAccessRevocationHooks...)
 		hooks := make([]iamspi.NativeSessionRevocationHook, 0, len(iamExt.NativeSessionRevocationHooks)+1)
@@ -160,7 +173,26 @@ func wireNativeSessionModules(iamMod *iam.Module, workspaceMod *workspace.Module
 		return
 	}
 	workspaceMod.SetNativeSessionVerifier(nativeSessionVerifierAdapter{coordinator: iamMod.NativeSessionLinkCoordinator()})
+	workspaceMod.SetEnrollmentSessionVerifier(iamMod.EnrollmentSessionVerifier())
 	workspaceMod.SetNativeLinkTicketResolver(iamMod.NativeLinkTicketResolver())
+}
+
+func (a portalEnrollmentAdapter) GetPortalApproval(ctx context.Context, tenant iampub.TenantID, enrollment, attempt uuid.UUID) (iamspi.PortalApproval, error) {
+	p, err := a.mod.GetPortalApproval(ctx, tenant, enrollment, attempt)
+	return iamspi.PortalApproval(p), err
+}
+
+func (a portalEnrollmentAdapter) ClaimPortalTx(ctx context.Context, tx db.Tx, approval iamspi.PortalApproval, session iampub.SessionID) (iamspi.PortalBinding, iamspi.PostCommitFunc, error) {
+	binding, notify, err := a.mod.PortalBindingWriter().ClaimPortalTx(ctx, tx, wsspi.PortalApproval(approval), session)
+	return iamspi.PortalBinding(binding), notify, err
+}
+
+func (a portalEnrollmentAdapter) CheckPortalLink(ctx context.Context, completion iamspi.PortalCompletion) (time.Time, error) {
+	return a.mod.CheckPortalLink(ctx, wsspi.PortalCompletion(completion))
+}
+
+func (a portalEnrollmentAdapter) CompletePortalTx(ctx context.Context, tx db.Tx, completion iamspi.PortalCompletion, pending bool) (time.Time, error) {
+	return a.mod.PortalBindingWriter().CompletePortalTx(ctx, tx, wsspi.PortalCompletion(completion), pending)
 }
 
 func applyNativeTicketAudiences(role app.Role, authCfg *iam.PublicAuthConfig) {

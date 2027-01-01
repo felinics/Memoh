@@ -47,7 +47,7 @@ func TestFormatReplacementPrompt(t *testing.T) {
 			"/home/alice/new-project",
 			"systemd",
 			"A new workspace will be created. File access will be enabled.",
-			"This does not revoke any previous workspace binding on the server.",
+			"The previous workspace record is not deleted from the server.",
 			"Commands are not sandboxed",
 			"Replace the local registration? [Y/n]: ",
 		} {
@@ -78,7 +78,10 @@ func TestFormatReplacementPrompt(t *testing.T) {
 			"Scope:         team",
 			"A new workspace will be created. File access will be enabled.",
 			"Running work may be interrupted when the old service stops.",
-			"This does not revoke any previous workspace binding on the server.",
+			"Portal setup waits for your approval before stopping the old service and disconnecting this device from the previous workspace.",
+			"the server atomically revokes its matching active binding and creates the new binding when the claim commits.",
+			"A new session does not revoke another session's binding.",
+			"The previous workspace record is not deleted from the server.",
 			"Active team members can run commands",
 			"Replace the local registration? [Y/n]: ",
 		} {
@@ -127,7 +130,7 @@ func TestFormatReplacementPrompt(t *testing.T) {
 			"3 saved credentials in local private file store",
 			"original targets unknown; unmatched credentials will be retained",
 			"A new workspace will be created. File access will be enabled.",
-			"This does not revoke any previous workspace binding on the server.",
+			"The previous workspace record is not deleted from the server.",
 			"Replace the local registration? [Y/n]: ",
 		} {
 			if !strings.Contains(prompt, want) {

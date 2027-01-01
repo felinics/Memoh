@@ -8,6 +8,7 @@ package iamv1
 
 import (
 	_ "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
+	v1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
@@ -1073,11 +1074,509 @@ func (x *RevokeNativeSessionResponse) GetRevoked() bool {
 	return false
 }
 
+type ClaimWorkspaceEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`             // tnt_<base32>
+	EnrollmentId  string                 `protobuf:"bytes,2,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`          // UUID
+	CodeVerifier  string                 `protobuf:"bytes,4,opt,name=code_verifier,json=codeVerifier,proto3" json:"code_verifier,omitempty"` // Single-use PKCE secret, never the polling proof.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) Reset() {
+	*x = ClaimWorkspaceEnrollmentRequest{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimWorkspaceEnrollmentRequest) ProtoMessage() {}
+
+func (x *ClaimWorkspaceEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimWorkspaceEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*ClaimWorkspaceEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentRequest) GetCodeVerifier() string {
+	if x != nil {
+		return x.CodeVerifier
+	}
+	return ""
+}
+
+type ClaimWorkspaceEnrollmentResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Returned once. Restricted to the bound Link, completion and revocation until confirmed.
+	RootGrant         string                 `protobuf:"bytes,1,opt,name=root_grant,json=rootGrant,proto3" json:"root_grant,omitempty"`
+	SessionId         string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"` // ses_<base32>
+	UserId            string                 `protobuf:"bytes,3,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`          // usr_<base32>
+	TenantId          string                 `protobuf:"bytes,4,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`    // tnt_<base32>
+	ContextGeneration int64                  `protobuf:"varint,5,opt,name=context_generation,json=contextGeneration,proto3" json:"context_generation,omitempty"`
+	ExpiresAt         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	WorkspaceId       string                 `protobuf:"bytes,7,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`    // wks_<base32>
+	CredentialId      string                 `protobuf:"bytes,8,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"` // wcr_<base32>
+	WorkspaceName     string                 `protobuf:"bytes,9,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	OwnerScope        v1.WorkspaceOwnerScope `protobuf:"varint,10,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	AccessRevision    int64                  `protobuf:"varint,11,opt,name=access_revision,json=accessRevision,proto3" json:"access_revision,omitempty"`
+	ConfirmExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=confirm_expires_at,json=confirmExpiresAt,proto3" json:"confirm_expires_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) Reset() {
+	*x = ClaimWorkspaceEnrollmentResponse{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimWorkspaceEnrollmentResponse) ProtoMessage() {}
+
+func (x *ClaimWorkspaceEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimWorkspaceEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*ClaimWorkspaceEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetRootGrant() string {
+	if x != nil {
+		return x.RootGrant
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetContextGeneration() int64 {
+	if x != nil {
+		return x.ContextGeneration
+	}
+	return 0
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetOwnerScope() v1.WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return v1.WorkspaceOwnerScope(0)
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetAccessRevision() int64 {
+	if x != nil {
+		return x.AccessRevision
+	}
+	return 0
+}
+
+func (x *ClaimWorkspaceEnrollmentResponse) GetConfirmExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ConfirmExpiresAt
+	}
+	return nil
+}
+
+type ClaimWorkspaceEnrollmentReuseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`             // tnt_<base32>
+	EnrollmentId  string                 `protobuf:"bytes,2,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	AttemptId     string                 `protobuf:"bytes,3,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`          // UUID
+	CodeVerifier  string                 `protobuf:"bytes,4,opt,name=code_verifier,json=codeVerifier,proto3" json:"code_verifier,omitempty"` // Single-use PKCE secret.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) Reset() {
+	*x = ClaimWorkspaceEnrollmentReuseRequest{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimWorkspaceEnrollmentReuseRequest) ProtoMessage() {}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimWorkspaceEnrollmentReuseRequest.ProtoReflect.Descriptor instead.
+func (*ClaimWorkspaceEnrollmentReuseRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseRequest) GetCodeVerifier() string {
+	if x != nil {
+		return x.CodeVerifier
+	}
+	return ""
+}
+
+// Reuse neither rotates the existing grant nor creates a pending session.
+type ClaimWorkspaceEnrollmentReuseResponse struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	SessionId         string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"` // ses_<base32>
+	UserId            string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`          // usr_<base32>
+	TenantId          string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`    // tnt_<base32>
+	ContextGeneration int64                  `protobuf:"varint,4,opt,name=context_generation,json=contextGeneration,proto3" json:"context_generation,omitempty"`
+	WorkspaceId       string                 `protobuf:"bytes,5,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`    // wks_<base32>
+	CredentialId      string                 `protobuf:"bytes,6,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"` // wcr_<base32>
+	WorkspaceName     string                 `protobuf:"bytes,7,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	OwnerScope        v1.WorkspaceOwnerScope `protobuf:"varint,8,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	AccessRevision    int64                  `protobuf:"varint,9,opt,name=access_revision,json=accessRevision,proto3" json:"access_revision,omitempty"`
+	ConfirmExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=confirm_expires_at,json=confirmExpiresAt,proto3" json:"confirm_expires_at,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) Reset() {
+	*x = ClaimWorkspaceEnrollmentReuseResponse{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClaimWorkspaceEnrollmentReuseResponse) ProtoMessage() {}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClaimWorkspaceEnrollmentReuseResponse.ProtoReflect.Descriptor instead.
+func (*ClaimWorkspaceEnrollmentReuseResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetContextGeneration() int64 {
+	if x != nil {
+		return x.ContextGeneration
+	}
+	return 0
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetOwnerScope() v1.WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return v1.WorkspaceOwnerScope(0)
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetAccessRevision() int64 {
+	if x != nil {
+		return x.AccessRevision
+	}
+	return 0
+}
+
+func (x *ClaimWorkspaceEnrollmentReuseResponse) GetConfirmExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ConfirmExpiresAt
+	}
+	return nil
+}
+
+type CompleteWorkspaceEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId  string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	WorkspaceId   string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`    // wks_<base32>
+	CredentialId  string                 `protobuf:"bytes,3,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"` // wcr_<base32>
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteWorkspaceEnrollmentRequest) Reset() {
+	*x = CompleteWorkspaceEnrollmentRequest{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteWorkspaceEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteWorkspaceEnrollmentRequest) ProtoMessage() {}
+
+func (x *CompleteWorkspaceEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteWorkspaceEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*CompleteWorkspaceEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CompleteWorkspaceEnrollmentRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *CompleteWorkspaceEnrollmentRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *CompleteWorkspaceEnrollmentRequest) GetCredentialId() string {
+	if x != nil {
+		return x.CredentialId
+	}
+	return ""
+}
+
+type CompleteWorkspaceEnrollmentResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Completed     bool                   `protobuf:"varint,1,opt,name=completed,proto3" json:"completed,omitempty"`
+	CompletedAt   *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CompleteWorkspaceEnrollmentResponse) Reset() {
+	*x = CompleteWorkspaceEnrollmentResponse{}
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CompleteWorkspaceEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CompleteWorkspaceEnrollmentResponse) ProtoMessage() {}
+
+func (x *CompleteWorkspaceEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_iam_v1_native_session_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CompleteWorkspaceEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*CompleteWorkspaceEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_iam_v1_native_session_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *CompleteWorkspaceEnrollmentResponse) GetCompleted() bool {
+	if x != nil {
+		return x.Completed
+	}
+	return false
+}
+
+func (x *CompleteWorkspaceEnrollmentResponse) GetCompletedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompletedAt
+	}
+	return nil
+}
+
 var File_memoh_iam_v1_native_session_proto protoreflect.FileDescriptor
 
 const file_memoh_iam_v1_native_session_proto_rawDesc = "" +
 	"\n" +
-	"!memoh/iam/v1/native_session.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\"i\n" +
+	"!memoh/iam/v1/native_session.proto\x12\fmemoh.iam.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x1dmemoh/common/v1/options.proto\x1a\x18memoh/iam/v1/types.proto\x1a\x1ememoh/workspace/v1/types.proto\"i\n" +
 	"\x17StartNativeLoginRequest\x12\x1f\n" +
 	"\vclient_name\x18\x01 \x01(\tR\n" +
 	"clientName\x12-\n" +
@@ -1145,7 +1644,58 @@ const file_memoh_iam_v1_native_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"7\n" +
 	"\x1bRevokeNativeSessionResponse\x12\x18\n" +
-	"\arevoked\x18\x01 \x01(\bR\arevoked*\x81\x02\n" +
+	"\arevoked\x18\x01 \x01(\bR\arevoked\"\xa7\x01\n" +
+	"\x1fClaimWorkspaceEnrollmentRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12#\n" +
+	"\renrollment_id\x18\x02 \x01(\tR\fenrollmentId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12#\n" +
+	"\rcode_verifier\x18\x04 \x01(\tR\fcodeVerifier\"\xac\x04\n" +
+	" ClaimWorkspaceEnrollmentResponse\x12\x1d\n" +
+	"\n" +
+	"root_grant\x18\x01 \x01(\tR\trootGrant\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x17\n" +
+	"\auser_id\x18\x03 \x01(\tR\x06userId\x12\x1b\n" +
+	"\ttenant_id\x18\x04 \x01(\tR\btenantId\x12-\n" +
+	"\x12context_generation\x18\x05 \x01(\x03R\x11contextGeneration\x129\n" +
+	"\n" +
+	"expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
+	"\fworkspace_id\x18\a \x01(\tR\vworkspaceId\x12#\n" +
+	"\rcredential_id\x18\b \x01(\tR\fcredentialId\x12%\n" +
+	"\x0eworkspace_name\x18\t \x01(\tR\rworkspaceName\x12H\n" +
+	"\vowner_scope\x18\n" +
+	" \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12'\n" +
+	"\x0faccess_revision\x18\v \x01(\x03R\x0eaccessRevision\x12H\n" +
+	"\x12confirm_expires_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\x10confirmExpiresAt\"\xac\x01\n" +
+	"$ClaimWorkspaceEnrollmentReuseRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12#\n" +
+	"\renrollment_id\x18\x02 \x01(\tR\fenrollmentId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x03 \x01(\tR\tattemptId\x12#\n" +
+	"\rcode_verifier\x18\x04 \x01(\tR\fcodeVerifier\"\xd7\x03\n" +
+	"%ClaimWorkspaceEnrollmentReuseResponse\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x17\n" +
+	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12-\n" +
+	"\x12context_generation\x18\x04 \x01(\x03R\x11contextGeneration\x12!\n" +
+	"\fworkspace_id\x18\x05 \x01(\tR\vworkspaceId\x12#\n" +
+	"\rcredential_id\x18\x06 \x01(\tR\fcredentialId\x12%\n" +
+	"\x0eworkspace_name\x18\a \x01(\tR\rworkspaceName\x12H\n" +
+	"\vowner_scope\x18\b \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12'\n" +
+	"\x0faccess_revision\x18\t \x01(\x03R\x0eaccessRevision\x12H\n" +
+	"\x12confirm_expires_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\x10confirmExpiresAt\"\x91\x01\n" +
+	"\"CompleteWorkspaceEnrollmentRequest\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12#\n" +
+	"\rcredential_id\x18\x03 \x01(\tR\fcredentialId\"\x82\x01\n" +
+	"#CompleteWorkspaceEnrollmentResponse\x12\x1c\n" +
+	"\tcompleted\x18\x01 \x01(\bR\tcompleted\x12=\n" +
+	"\fcompleted_at\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt*\x81\x02\n" +
 	"\x15NativeLoginPollStatus\x12(\n" +
 	"$NATIVE_LOGIN_POLL_STATUS_UNSPECIFIED\x10\x00\x12$\n" +
 	" NATIVE_LOGIN_POLL_STATUS_PENDING\x10\x01\x12&\n" +
@@ -1157,8 +1707,11 @@ const file_memoh_iam_v1_native_session_proto_rawDesc = "" +
 	"\"NATIVE_TICKET_AUDIENCE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aNATIVE_TICKET_AUDIENCE_API\x10\x01\x12$\n" +
 	" NATIVE_TICKET_AUDIENCE_CONNECTOR\x10\x02\x12\x1f\n" +
-	"\x1bNATIVE_TICKET_AUDIENCE_LINK\x10\x032\xf7\a\n" +
-	"\x14NativeSessionService\x12i\n" +
+	"\x1bNATIVE_TICKET_AUDIENCE_LINK\x10\x032\xdd\v\n" +
+	"\x14NativeSessionService\x12\x81\x01\n" +
+	"\x18ClaimWorkspaceEnrollment\x12-.memoh.iam.v1.ClaimWorkspaceEnrollmentRequest\x1a..memoh.iam.v1.ClaimWorkspaceEnrollmentResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\xb1\x01\n" +
+	"\x1dClaimWorkspaceEnrollmentReuse\x122.memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest\x1a3.memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse\"'\x8a\xb5\x18#\b\x02\x10\x01\x18\x01\"\x19iam:native_session:manage(\x01\x12\xab\x01\n" +
+	"\x1bCompleteWorkspaceEnrollment\x120.memoh.iam.v1.CompleteWorkspaceEnrollmentRequest\x1a1.memoh.iam.v1.CompleteWorkspaceEnrollmentResponse\"'\x8a\xb5\x18#\b\x02\x10\x01\x18\x01\"\x19iam:native_session:manage(\x01\x12i\n" +
 	"\x10StartNativeLogin\x12%.memoh.iam.v1.StartNativeLoginRequest\x1a&.memoh.iam.v1.StartNativeLoginResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12t\n" +
 	"\x12InspectNativeLogin\x12'.memoh.iam.v1.InspectNativeLoginRequest\x1a(.memoh.iam.v1.InspectNativeLoginResponse\"\v\x8a\xb5\x18\x04\b\x02\x10\x01\x90\x02\x01\x12q\n" +
 	"\x12ApproveNativeLogin\x12'.memoh.iam.v1.ApproveNativeLoginRequest\x1a(.memoh.iam.v1.ApproveNativeLoginResponse\"\b\x8a\xb5\x18\x04\b\x02\x10\x01\x12h\n" +
@@ -1181,58 +1734,77 @@ func file_memoh_iam_v1_native_session_proto_rawDescGZIP() []byte {
 }
 
 var file_memoh_iam_v1_native_session_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_memoh_iam_v1_native_session_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_memoh_iam_v1_native_session_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_memoh_iam_v1_native_session_proto_goTypes = []any{
-	(NativeLoginPollStatus)(0),          // 0: memoh.iam.v1.NativeLoginPollStatus
-	(NativeTicketAudience)(0),           // 1: memoh.iam.v1.NativeTicketAudience
-	(*StartNativeLoginRequest)(nil),     // 2: memoh.iam.v1.StartNativeLoginRequest
-	(*StartNativeLoginResponse)(nil),    // 3: memoh.iam.v1.StartNativeLoginResponse
-	(*InspectNativeLoginRequest)(nil),   // 4: memoh.iam.v1.InspectNativeLoginRequest
-	(*InspectNativeLoginResponse)(nil),  // 5: memoh.iam.v1.InspectNativeLoginResponse
-	(*ApproveNativeLoginRequest)(nil),   // 6: memoh.iam.v1.ApproveNativeLoginRequest
-	(*ApproveNativeLoginResponse)(nil),  // 7: memoh.iam.v1.ApproveNativeLoginResponse
-	(*DenyNativeLoginRequest)(nil),      // 8: memoh.iam.v1.DenyNativeLoginRequest
-	(*DenyNativeLoginResponse)(nil),     // 9: memoh.iam.v1.DenyNativeLoginResponse
-	(*PollNativeLoginRequest)(nil),      // 10: memoh.iam.v1.PollNativeLoginRequest
-	(*PollNativeLoginResponse)(nil),     // 11: memoh.iam.v1.PollNativeLoginResponse
-	(*IssueNativeTicketRequest)(nil),    // 12: memoh.iam.v1.IssueNativeTicketRequest
-	(*IssueNativeTicketResponse)(nil),   // 13: memoh.iam.v1.IssueNativeTicketResponse
-	(*SwitchNativeTeamRequest)(nil),     // 14: memoh.iam.v1.SwitchNativeTeamRequest
-	(*SwitchNativeTeamResponse)(nil),    // 15: memoh.iam.v1.SwitchNativeTeamResponse
-	(*RevokeNativeSessionRequest)(nil),  // 16: memoh.iam.v1.RevokeNativeSessionRequest
-	(*RevokeNativeSessionResponse)(nil), // 17: memoh.iam.v1.RevokeNativeSessionResponse
-	(*timestamppb.Timestamp)(nil),       // 18: google.protobuf.Timestamp
-	(*TenantMembership)(nil),            // 19: memoh.iam.v1.TenantMembership
+	(NativeLoginPollStatus)(0),                    // 0: memoh.iam.v1.NativeLoginPollStatus
+	(NativeTicketAudience)(0),                     // 1: memoh.iam.v1.NativeTicketAudience
+	(*StartNativeLoginRequest)(nil),               // 2: memoh.iam.v1.StartNativeLoginRequest
+	(*StartNativeLoginResponse)(nil),              // 3: memoh.iam.v1.StartNativeLoginResponse
+	(*InspectNativeLoginRequest)(nil),             // 4: memoh.iam.v1.InspectNativeLoginRequest
+	(*InspectNativeLoginResponse)(nil),            // 5: memoh.iam.v1.InspectNativeLoginResponse
+	(*ApproveNativeLoginRequest)(nil),             // 6: memoh.iam.v1.ApproveNativeLoginRequest
+	(*ApproveNativeLoginResponse)(nil),            // 7: memoh.iam.v1.ApproveNativeLoginResponse
+	(*DenyNativeLoginRequest)(nil),                // 8: memoh.iam.v1.DenyNativeLoginRequest
+	(*DenyNativeLoginResponse)(nil),               // 9: memoh.iam.v1.DenyNativeLoginResponse
+	(*PollNativeLoginRequest)(nil),                // 10: memoh.iam.v1.PollNativeLoginRequest
+	(*PollNativeLoginResponse)(nil),               // 11: memoh.iam.v1.PollNativeLoginResponse
+	(*IssueNativeTicketRequest)(nil),              // 12: memoh.iam.v1.IssueNativeTicketRequest
+	(*IssueNativeTicketResponse)(nil),             // 13: memoh.iam.v1.IssueNativeTicketResponse
+	(*SwitchNativeTeamRequest)(nil),               // 14: memoh.iam.v1.SwitchNativeTeamRequest
+	(*SwitchNativeTeamResponse)(nil),              // 15: memoh.iam.v1.SwitchNativeTeamResponse
+	(*RevokeNativeSessionRequest)(nil),            // 16: memoh.iam.v1.RevokeNativeSessionRequest
+	(*RevokeNativeSessionResponse)(nil),           // 17: memoh.iam.v1.RevokeNativeSessionResponse
+	(*ClaimWorkspaceEnrollmentRequest)(nil),       // 18: memoh.iam.v1.ClaimWorkspaceEnrollmentRequest
+	(*ClaimWorkspaceEnrollmentResponse)(nil),      // 19: memoh.iam.v1.ClaimWorkspaceEnrollmentResponse
+	(*ClaimWorkspaceEnrollmentReuseRequest)(nil),  // 20: memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest
+	(*ClaimWorkspaceEnrollmentReuseResponse)(nil), // 21: memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse
+	(*CompleteWorkspaceEnrollmentRequest)(nil),    // 22: memoh.iam.v1.CompleteWorkspaceEnrollmentRequest
+	(*CompleteWorkspaceEnrollmentResponse)(nil),   // 23: memoh.iam.v1.CompleteWorkspaceEnrollmentResponse
+	(*timestamppb.Timestamp)(nil),                 // 24: google.protobuf.Timestamp
+	(*TenantMembership)(nil),                      // 25: memoh.iam.v1.TenantMembership
+	(v1.WorkspaceOwnerScope)(0),                   // 26: memoh.workspace.v1.WorkspaceOwnerScope
 }
 var file_memoh_iam_v1_native_session_proto_depIdxs = []int32{
-	18, // 0: memoh.iam.v1.InspectNativeLoginResponse.expires_at:type_name -> google.protobuf.Timestamp
-	19, // 1: memoh.iam.v1.InspectNativeLoginResponse.available_teams:type_name -> memoh.iam.v1.TenantMembership
-	19, // 2: memoh.iam.v1.InspectNativeLoginResponse.current_team:type_name -> memoh.iam.v1.TenantMembership
+	24, // 0: memoh.iam.v1.InspectNativeLoginResponse.expires_at:type_name -> google.protobuf.Timestamp
+	25, // 1: memoh.iam.v1.InspectNativeLoginResponse.available_teams:type_name -> memoh.iam.v1.TenantMembership
+	25, // 2: memoh.iam.v1.InspectNativeLoginResponse.current_team:type_name -> memoh.iam.v1.TenantMembership
 	0,  // 3: memoh.iam.v1.PollNativeLoginResponse.status:type_name -> memoh.iam.v1.NativeLoginPollStatus
-	18, // 4: memoh.iam.v1.PollNativeLoginResponse.expires_at:type_name -> google.protobuf.Timestamp
+	24, // 4: memoh.iam.v1.PollNativeLoginResponse.expires_at:type_name -> google.protobuf.Timestamp
 	1,  // 5: memoh.iam.v1.IssueNativeTicketRequest.audience:type_name -> memoh.iam.v1.NativeTicketAudience
-	18, // 6: memoh.iam.v1.IssueNativeTicketResponse.expires_at:type_name -> google.protobuf.Timestamp
-	2,  // 7: memoh.iam.v1.NativeSessionService.StartNativeLogin:input_type -> memoh.iam.v1.StartNativeLoginRequest
-	4,  // 8: memoh.iam.v1.NativeSessionService.InspectNativeLogin:input_type -> memoh.iam.v1.InspectNativeLoginRequest
-	6,  // 9: memoh.iam.v1.NativeSessionService.ApproveNativeLogin:input_type -> memoh.iam.v1.ApproveNativeLoginRequest
-	8,  // 10: memoh.iam.v1.NativeSessionService.DenyNativeLogin:input_type -> memoh.iam.v1.DenyNativeLoginRequest
-	10, // 11: memoh.iam.v1.NativeSessionService.PollNativeLogin:input_type -> memoh.iam.v1.PollNativeLoginRequest
-	12, // 12: memoh.iam.v1.NativeSessionService.IssueNativeTicket:input_type -> memoh.iam.v1.IssueNativeTicketRequest
-	14, // 13: memoh.iam.v1.NativeSessionService.SwitchNativeTeam:input_type -> memoh.iam.v1.SwitchNativeTeamRequest
-	16, // 14: memoh.iam.v1.NativeSessionService.RevokeNativeSession:input_type -> memoh.iam.v1.RevokeNativeSessionRequest
-	3,  // 15: memoh.iam.v1.NativeSessionService.StartNativeLogin:output_type -> memoh.iam.v1.StartNativeLoginResponse
-	5,  // 16: memoh.iam.v1.NativeSessionService.InspectNativeLogin:output_type -> memoh.iam.v1.InspectNativeLoginResponse
-	7,  // 17: memoh.iam.v1.NativeSessionService.ApproveNativeLogin:output_type -> memoh.iam.v1.ApproveNativeLoginResponse
-	9,  // 18: memoh.iam.v1.NativeSessionService.DenyNativeLogin:output_type -> memoh.iam.v1.DenyNativeLoginResponse
-	11, // 19: memoh.iam.v1.NativeSessionService.PollNativeLogin:output_type -> memoh.iam.v1.PollNativeLoginResponse
-	13, // 20: memoh.iam.v1.NativeSessionService.IssueNativeTicket:output_type -> memoh.iam.v1.IssueNativeTicketResponse
-	15, // 21: memoh.iam.v1.NativeSessionService.SwitchNativeTeam:output_type -> memoh.iam.v1.SwitchNativeTeamResponse
-	17, // 22: memoh.iam.v1.NativeSessionService.RevokeNativeSession:output_type -> memoh.iam.v1.RevokeNativeSessionResponse
-	15, // [15:23] is the sub-list for method output_type
-	7,  // [7:15] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	24, // 6: memoh.iam.v1.IssueNativeTicketResponse.expires_at:type_name -> google.protobuf.Timestamp
+	24, // 7: memoh.iam.v1.ClaimWorkspaceEnrollmentResponse.expires_at:type_name -> google.protobuf.Timestamp
+	26, // 8: memoh.iam.v1.ClaimWorkspaceEnrollmentResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	24, // 9: memoh.iam.v1.ClaimWorkspaceEnrollmentResponse.confirm_expires_at:type_name -> google.protobuf.Timestamp
+	26, // 10: memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	24, // 11: memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse.confirm_expires_at:type_name -> google.protobuf.Timestamp
+	24, // 12: memoh.iam.v1.CompleteWorkspaceEnrollmentResponse.completed_at:type_name -> google.protobuf.Timestamp
+	18, // 13: memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollment:input_type -> memoh.iam.v1.ClaimWorkspaceEnrollmentRequest
+	20, // 14: memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollmentReuse:input_type -> memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest
+	22, // 15: memoh.iam.v1.NativeSessionService.CompleteWorkspaceEnrollment:input_type -> memoh.iam.v1.CompleteWorkspaceEnrollmentRequest
+	2,  // 16: memoh.iam.v1.NativeSessionService.StartNativeLogin:input_type -> memoh.iam.v1.StartNativeLoginRequest
+	4,  // 17: memoh.iam.v1.NativeSessionService.InspectNativeLogin:input_type -> memoh.iam.v1.InspectNativeLoginRequest
+	6,  // 18: memoh.iam.v1.NativeSessionService.ApproveNativeLogin:input_type -> memoh.iam.v1.ApproveNativeLoginRequest
+	8,  // 19: memoh.iam.v1.NativeSessionService.DenyNativeLogin:input_type -> memoh.iam.v1.DenyNativeLoginRequest
+	10, // 20: memoh.iam.v1.NativeSessionService.PollNativeLogin:input_type -> memoh.iam.v1.PollNativeLoginRequest
+	12, // 21: memoh.iam.v1.NativeSessionService.IssueNativeTicket:input_type -> memoh.iam.v1.IssueNativeTicketRequest
+	14, // 22: memoh.iam.v1.NativeSessionService.SwitchNativeTeam:input_type -> memoh.iam.v1.SwitchNativeTeamRequest
+	16, // 23: memoh.iam.v1.NativeSessionService.RevokeNativeSession:input_type -> memoh.iam.v1.RevokeNativeSessionRequest
+	19, // 24: memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollment:output_type -> memoh.iam.v1.ClaimWorkspaceEnrollmentResponse
+	21, // 25: memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollmentReuse:output_type -> memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse
+	23, // 26: memoh.iam.v1.NativeSessionService.CompleteWorkspaceEnrollment:output_type -> memoh.iam.v1.CompleteWorkspaceEnrollmentResponse
+	3,  // 27: memoh.iam.v1.NativeSessionService.StartNativeLogin:output_type -> memoh.iam.v1.StartNativeLoginResponse
+	5,  // 28: memoh.iam.v1.NativeSessionService.InspectNativeLogin:output_type -> memoh.iam.v1.InspectNativeLoginResponse
+	7,  // 29: memoh.iam.v1.NativeSessionService.ApproveNativeLogin:output_type -> memoh.iam.v1.ApproveNativeLoginResponse
+	9,  // 30: memoh.iam.v1.NativeSessionService.DenyNativeLogin:output_type -> memoh.iam.v1.DenyNativeLoginResponse
+	11, // 31: memoh.iam.v1.NativeSessionService.PollNativeLogin:output_type -> memoh.iam.v1.PollNativeLoginResponse
+	13, // 32: memoh.iam.v1.NativeSessionService.IssueNativeTicket:output_type -> memoh.iam.v1.IssueNativeTicketResponse
+	15, // 33: memoh.iam.v1.NativeSessionService.SwitchNativeTeam:output_type -> memoh.iam.v1.SwitchNativeTeamResponse
+	17, // 34: memoh.iam.v1.NativeSessionService.RevokeNativeSession:output_type -> memoh.iam.v1.RevokeNativeSessionResponse
+	24, // [24:35] is the sub-list for method output_type
+	13, // [13:24] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_memoh_iam_v1_native_session_proto_init() }
@@ -1247,7 +1819,7 @@ func file_memoh_iam_v1_native_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_iam_v1_native_session_proto_rawDesc), len(file_memoh_iam_v1_native_session_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   16,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

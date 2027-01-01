@@ -5,6 +5,7 @@ package memoh.iam.v1;
 import "google/protobuf/timestamp.proto";
 import "memoh/common/v1/options.proto";
 import "memoh/iam/v1/types.proto";
+import "memoh/workspace/v1/types.proto";
 
 option go_package = "github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1;iamv1";
 
@@ -140,12 +141,94 @@ message RevokeNativeSessionResponse {
   bool revoked = 1;
 }
 
+message ClaimWorkspaceEnrollmentRequest {
+  string tenant_id = 1; // tnt_<base32>
+  string enrollment_id = 2; // wen_<base32>
+  string attempt_id = 3; // UUID
+  string code_verifier = 4; // Single-use PKCE secret, never the polling proof.
+}
+
+message ClaimWorkspaceEnrollmentResponse {
+  // Returned once. Restricted to the bound Link, completion and revocation until confirmed.
+  string root_grant = 1;
+  string session_id = 2; // ses_<base32>
+  string user_id = 3; // usr_<base32>
+  string tenant_id = 4; // tnt_<base32>
+  int64 context_generation = 5;
+  google.protobuf.Timestamp expires_at = 6;
+  string workspace_id = 7; // wks_<base32>
+  string credential_id = 8; // wcr_<base32>
+  string workspace_name = 9;
+  memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 10;
+  int64 access_revision = 11;
+  google.protobuf.Timestamp confirm_expires_at = 12;
+}
+
+message ClaimWorkspaceEnrollmentReuseRequest {
+  string tenant_id = 1; // tnt_<base32>
+  string enrollment_id = 2; // wen_<base32>
+  string attempt_id = 3; // UUID
+  string code_verifier = 4; // Single-use PKCE secret.
+}
+
+// Reuse neither rotates the existing grant nor creates a pending session.
+message ClaimWorkspaceEnrollmentReuseResponse {
+  string session_id = 1; // ses_<base32>
+  string user_id = 2; // usr_<base32>
+  string tenant_id = 3; // tnt_<base32>
+  int64 context_generation = 4;
+  string workspace_id = 5; // wks_<base32>
+  string credential_id = 6; // wcr_<base32>
+  string workspace_name = 7;
+  memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 8;
+  int64 access_revision = 9;
+  google.protobuf.Timestamp confirm_expires_at = 10;
+}
+
+message CompleteWorkspaceEnrollmentRequest {
+  string enrollment_id = 1; // wen_<base32>
+  string workspace_id = 2; // wks_<base32>
+  string credential_id = 3; // wcr_<base32>
+}
+
+message CompleteWorkspaceEnrollmentResponse {
+  bool completed = 1;
+  google.protobuf.Timestamp completed_at = 2;
+}
+
 // NativeSessionService coordinates unified single-host daemon authentication, team context switching,
 // short-lived audience-scoped ticket issuance, and native session revocation.
-// Root grant tokens are strictly restricted to IssueNativeTicket, SwitchNativeTeam, and RevokeNativeSession;
+// Root grant tokens are restricted to native session management procedures;
 // they are rejected on all ordinary business Bearer, browser cookie, and Link endpoints.
 service NativeSessionService {
   option (memoh.common.v1.service_auth) = {plane: PLANE_CUSTOMER};
+
+  // Anonymous PKCE claim of an approved new session and registration.
+  rpc ClaimWorkspaceEnrollment(ClaimWorkspaceEnrollmentRequest) returns (ClaimWorkspaceEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_PUBLIC};
+  }
+
+  // The original native root grant and the PKCE verifier are both required.
+  rpc ClaimWorkspaceEnrollmentReuse(ClaimWorkspaceEnrollmentReuseRequest) returns (ClaimWorkspaceEnrollmentReuseResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:native_session:manage"
+      skip_session_renewal: true
+    };
+  }
+
+  // Confirm the caller's exact binding after the first acknowledged Link heartbeat.
+  rpc CompleteWorkspaceEnrollment(CompleteWorkspaceEnrollmentRequest) returns (CompleteWorkspaceEnrollmentResponse) {
+    option (memoh.common.v1.method_auth) = {
+      auth: AUTH_REQUIREMENT_REQUIRED
+      scope: AUTH_SCOPE_ACCOUNT
+      allow_machine: true
+      permission: "iam:native_session:manage"
+      skip_session_renewal: true
+    };
+  }
 
   // StartNativeLogin starts an anonymous RFC 8628 + PKCE native device login ceremony.
   rpc StartNativeLogin(StartNativeLoginRequest) returns (StartNativeLoginResponse) {

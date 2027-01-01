@@ -106,9 +106,9 @@ func launcherLocalCommands() []*clikit.Command {
 		},
 		{
 			Name:      setupCommand,
-			Short:     "Register this machine and start its background service",
+			Short:     "Register this machine and connect a workspace",
 			Usage:     "--server URL [--scope user|tenant] [--name NAME] [--connector URL] [--workdir DIR] [--foreground] | --resume-replacement WORKSPACE_ID | --resume-enrollment",
-			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin.\nUse --name unless preset at issuance (default: system hostname).\nRegistration never stores a static machine credential; the daemon starts in local standby and connects only after you sign in and approve native session binding.\nUse --resume-enrollment to recover an interrupted enrollment receipt after signing in without consuming a new code.\nUse --resume-replacement <workspace-id> to resume an interrupted replacement whose receipt is already confirmed.\nOn Linux, --foreground runs in standby in the current process without registering a background service; bind it from another terminal using `memoh config login --bind-workspace`.",
+			Long:      "Paste one enrollment code at the hidden terminal prompt or pipe it on stdin. Confirm the target on your terminal. For portal setup, compare the fingerprint in the original Web dialog and approve there. Other codes require an active local session.\nUse --resume-enrollment or --resume-replacement <workspace-id> to finish an interrupted registration without another code.\nOn Linux, --foreground keeps the connection in this terminal instead of installing a background service.",
 			LocalOnly: true,
 		},
 		{

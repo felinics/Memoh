@@ -19,8 +19,7 @@ const (
 )
 
 // pendingBindingMigrationRecord stores non-secret CAS identifiers from a prior
-// native workspace link binding cleared during setup replacement so later
-// bind-session or config login --bind-workspace can confirm and migrate the
+// native workspace link binding cleared during legacy replacement to migrate the
 // same native session without losing the replace_session_* CAS tuple.
 type pendingBindingMigrationRecord struct {
 	Schema                  int    `json:"schema"`

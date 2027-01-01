@@ -2021,6 +2021,15 @@
           "type": "integer",
           "default": 0,
           "minimum": 0
+        },
+        "portal_approval_min_client_version": {
+          "description": "First release supporting portal approval; empty disables portal issuance",
+          "type": "string"
+        },
+        "portal_approval_rollout_mode": {
+          "description": "Portal issuance mode: pre_cutover_legacy, portal_enabled or portal_paused",
+          "type": "string",
+          "default": "pre_cutover_legacy"
         }
       }
     },

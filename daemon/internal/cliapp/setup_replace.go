@@ -32,7 +32,7 @@ const (
 	scopeUserValue       = "user"
 	scopeTenantValue     = "tenant"
 	codeUnusedUpdateHint = "your setup code was not used. Resolve the pending update before running setup."
-	codeUnusedSvcHint    = "your setup code was not used. Check the login service and try again."
+	codeUnusedSvcHint    = "your setup code was not used. Check the background service and try again."
 )
 
 type replacementPreviousRecord struct {
@@ -49,6 +49,7 @@ type replacementPreviousRecord struct {
 }
 
 type setupReplacementRecord struct {
+	portalCheckpoint
 	Schema             int                        `json:"schema"`
 	Previous           *replacementPreviousRecord `json:"previous,omitzero"`
 	AttemptID          string                     `json:"attempt_id,omitempty"`
@@ -67,14 +68,16 @@ type setupReplacementRecord struct {
 }
 
 type ownerBindingSnapshot struct {
-	hasState   bool
-	mode       owneripc.Mode
-	userID     string
-	sessionID  string
-	server     string
-	connector  string
-	hasBinding bool
-	binding    ownerauth.LinkBinding
+	teamID            string
+	contextGeneration uint64
+	hasState          bool
+	mode              owneripc.Mode
+	userID            string
+	sessionID         string
+	server            string
+	connector         string
+	hasBinding        bool
+	binding           ownerauth.LinkBinding
 }
 
 type setupInspection struct {
@@ -324,59 +327,75 @@ func (i *installation) inspectServiceState(ctx context.Context) (service.Snapsho
 	return service.Inspect(ctx, i.launcher)
 }
 
-func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (*installation, setupMachineOutcome, error) {
+func (i *installation) resumeSetup(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (*installation, setupMachineOutcome, error) {
+	if handled, err := i.resumePortal(ctx, p, stdin, out, diagnostics); handled || err != nil {
+		return i, setupMachineOutcome{portal: handled}, mapSetupContextError(err)
+	}
+	if p.authorization == nil && !isPipeStdin(stdin) {
+		if err := i.confirmLegacyResume(ctx); err != nil {
+			return i, setupMachineOutcome{}, err
+		}
+	}
 	if p.resumeEnrollment {
 		return i.resumeEnrollmentSetup(ctx, stdin, out, diagnostics)
 	}
-	if p.resumeReplacement != "" {
-		return i.resumeReplacementSetup(ctx, p.resumeReplacement, stdin, out, diagnostics)
+	return i.resumeReplacementSetup(ctx, p.resumeReplacement, stdin, out, diagnostics)
+}
+
+func (i *installation) setupFlow(ctx context.Context, p pairing, stdin *os.File, out, diagnostics io.Writer) (*installation, setupMachineOutcome, error) {
+	if p.resumeEnrollment || p.resumeReplacement != "" {
+		return i.resumeSetup(ctx, p, stdin, out, diagnostics)
 	}
 	insp, targetReg, plan, card, err := i.inspectForSetup(ctx, p)
 	if err != nil {
 		return i, setupMachineOutcome{}, err
 	}
+	if insp.hasPrior && insp.priorRec.PortalMode != "" || insp.hasPendingEnroll && insp.pendingEnroll.PortalMode != "" {
+		return i, setupMachineOutcome{}, clikit.Configf("finish the interrupted portal setup with --resume-enrollment or --resume-replacement before starting another")
+	}
 	if !insp.needsReplace {
-		outcome, runErr := i.runFreshSetup(ctx, plan, targetReg, p, card, stdin, out, diagnostics)
-		return i, outcome, runErr
+		return i.runFreshSetup(ctx, insp, plan, targetReg, p, card, stdin, out, diagnostics)
 	}
 	return i.executeReplacementSetup(ctx, insp, p, targetReg, plan, card, stdin, out, diagnostics)
 }
 
 func (i *installation) runFreshSetup(
 	ctx context.Context,
+	insp setupInspection,
 	plan service.Command,
 	r registration,
 	p pairing,
 	card setupCard,
 	stdin *os.File,
 	out, diagnostics io.Writer,
-) (setupMachineOutcome, error) {
+) (*installation, setupMachineOutcome, error) {
 	card.warn(diagnostics)
 	mode := hostingModeSystemd
 	var err error
 	if i.hosting.nonSystemd {
 		mode, err = i.selectSetupHostingMode(ctx, plan, p.foreground)
 		if err != nil {
-			return setupMachineOutcome{}, err
+			return i, setupMachineOutcome{}, err
 		}
 	} else if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
-		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
+		return i, setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
 	}
 	raw, readErr := readEnrollmentInput(stdin, diagnostics)
 	code, parseErr := parseEnrollmentCode(raw)
 	if readErr != nil || parseErr != nil {
-		return setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+		return i, setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return setupMachineOutcome{}, mapSetupContextError(ctxErr)
+		return i, setupMachineOutcome{}, mapSetupContextError(ctxErr)
 	}
 	if !i.valid() {
-		return setupMachineOutcome{}, clikit.Configf("registration lock lost before enrollment")
+		return i, setupMachineOutcome{}, clikit.Configf("registration lock lost before enrollment")
 	}
 	if err = checkNoActiveUpdate(i.root); err != nil {
-		return setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedUpdateHint)
+		return i, setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedUpdateHint)
 	}
-	return i.enroll(ctx, mode, plan, r, p, code, card, out, diagnostics)
+	insp.requestedMode = mode
+	return i.authorizeAndEnroll(ctx, insp, p, r, plan, code, card, out, diagnostics)
 }
 
 func (i *installation) inspectForSetup(
@@ -435,7 +454,7 @@ func (i *installation) checkPendingBindingMigration(resumeTarget *setupReplaceme
 			displayValue(mig.PreviousWorkspaceID),
 			displayValue(mig.TargetWorkspaceID),
 		),
-		"Your setup code was not used. Complete the migration with 'memoh workspace bind-session' or run 'memoh config logout' before replacing again.",
+		"Your setup code was not used. Resolve the previous migration before replacing again.",
 	)
 }
 
@@ -460,6 +479,11 @@ func pendingBindingMigrationMatchesStaged(mig pendingBindingMigrationRecord, sta
 // local.root and registration lock G are still valid, then closes local to
 // release G for the running foreground daemon.
 func finalizeForegroundLocalReady(local *installation) error {
+	if local.lock == nil {
+		// Portal enrollment transferred its checkpoint and released G before startup.
+		local.close()
+		return nil
+	}
 	if err := local.removePendingEnrollment(); err != nil {
 		return err
 	}
@@ -500,12 +524,14 @@ func (i *installation) inspectExistingState(ctx context.Context, foreground bool
 		)
 	}
 	ownerSnap := ownerBindingSnapshot{
-		hasState:  found,
-		mode:      sum.Mode,
-		userID:    sum.UserID,
-		sessionID: sum.SessionID,
-		server:    sum.Server,
-		connector: sum.Connector,
+		teamID:            sum.TeamID,
+		contextGeneration: sum.ContextGeneration,
+		hasState:          found,
+		mode:              sum.Mode,
+		userID:            sum.UserID,
+		sessionID:         sum.SessionID,
+		server:            sum.Server,
+		connector:         sum.Connector,
 	}
 	var oldNativeBinding *ownerauth.LinkBinding
 	if found && sum.LinkBinding != nil {
@@ -885,8 +911,7 @@ func (i *installation) executeReplacementSetup(
 	if err := reopened.verifyNoSetupDrift(ctx, insp, p.foreground, nil); err != nil {
 		return reopened, setupMachineOutcome{}, err
 	}
-	outcome, runErr := reopened.redeemAndStageReplacement(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
-	return reopened, outcome, runErr
+	return reopened.authorizeAndEnroll(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
 }
 
 func (i *installation) preflightReplacement(ctx context.Context, requestedMode hostingMode, priorSnap service.Snapshot, plan service.Command) error {
@@ -952,6 +977,7 @@ func hostingInspectionsConsistent(before, after setupInspection) bool {
 		return false
 	}
 	if before.priorSnap.State != after.priorSnap.State ||
+		before.priorSnap.Running != after.priorSnap.Running ||
 		before.priorSnap.Launcher != after.priorSnap.Launcher ||
 		before.priorSnap.WorkspaceID != after.priorSnap.WorkspaceID {
 		return false
@@ -991,7 +1017,7 @@ func (i *installation) redeemAndStageReplacement(
 	if err := i.writeReplacement(staged); err != nil {
 		return setupMachineOutcome{}, err
 	}
-	receipt, err := code.redeem(ctx, newPairingClient(targetReg.Server, newTransport), p.name, p.scope, attemptID)
+	receipt, err := code.redeem(ctx, newPairingClient(targetReg.Server, newTransport), p.name, p.scope, attemptID, p.authorization.teamID)
 	if err != nil {
 		return setupMachineOutcome{}, i.handleReplacementRedeemError(insp, targetReg, attemptID, err)
 	}
@@ -1080,7 +1106,7 @@ func (i *installation) uncertainReplacementExchange(r registration, attemptID st
 	return &clikit.ExitError{Code: code, Err: clikit.ConfigWithHint(
 		msg,
 		fmt.Sprintf("The existing local registration and service were not changed. "+
-			"Recover the enrollment receipt for attempt %s after signing in without a new code:\n  %s setup --resume-enrollment\n"+
+			"Recover the enrollment receipt for attempt %s without a new code:\n  %s setup --resume-enrollment\n"+
 			"Or inspect Settings > Workspaces on %s before trying again.",
 			displayValue(attemptID), i.launcherCommand(), r.Server),
 	)}
@@ -1210,10 +1236,11 @@ func (i *installation) handoffAndActivateReplacement(
 		}
 		_ = i.removeReplacement()
 		releaseWOld()
-		if fgErr := i.activateSetupForeground(ctx, rc.newReg, rc.card, out, diagnostics); fgErr != nil {
+		outcome := buildReplacementOutcome(rc, false, true, true, "")
+		if fgErr := i.activateForegroundWithOutcome(ctx, rc.newReg, rc.card, outcome, out, diagnostics); fgErr != nil {
 			return setupMachineOutcome{}, fgErr
 		}
-		return buildReplacementOutcome(rc, false, true, true, ""), nil
+		return outcome, nil
 	}
 
 	localReady, err := i.activateBackgroundReplacement(ctx, rc)
@@ -1249,14 +1276,57 @@ func buildReplacementOutcome(rc replacementContext, localReady, wasForeground, c
 }
 
 func (i *installation) handoffOldInstance(ctx context.Context, rc replacementContext) (func(), error) {
+	if err := i.stopReplacementService(ctx, rc); err != nil {
+		return nil, err
+	}
+	return i.lockPreviousWorkspace(ctx, rc)
+}
+
+func (i *installation) stopReplacementService(ctx context.Context, rc replacementContext) error {
 	if !rc.alreadyPublished {
 		if err := i.stopVerifiedOldService(ctx, rc); err != nil {
 			if errors.Is(ctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
-				return nil, mapSetupContextError(context.Canceled)
+				return mapSetupContextError(context.Canceled)
 			}
-			return nil, i.resumeReplacementError(err.Error(), rc.staged.NewWorkspaceID)
+			return i.resumeReplacementError(err.Error(), rc.staged.NewWorkspaceID)
 		}
 	}
+	return nil
+}
+
+// A failed stop can mean the process exited but a subsequent record removal
+// or absence check failed. Never infer a stop from the error alone.
+func (i *installation) previousServiceState(ctx context.Context, rc replacementContext) instanceCheckState {
+	if rc.alreadyPublished || !previousServiceManaged(rc) {
+		return instanceStateUnknown
+	}
+	if rc.priorHosting.mode == hostingModeDetached {
+		state, _, err := i.inspectResolved(ctx, rc.priorHosting)
+		if err != nil {
+			return instanceStateUnknown
+		}
+		return state
+	}
+	snap, err := i.inspectServiceState(ctx)
+	if err != nil {
+		return instanceStateUnknown
+	}
+	if snap.State == service.SnapshotAbsent {
+		return instanceStateStopped
+	}
+	if snap.State != service.SnapshotOwned || i.verifyOwnedSnapshotBinding(snap, rc.oldReg, rc.hasOldReg) != nil {
+		return instanceStateUnknown
+	}
+	if snap.Running {
+		return instanceStateRunning
+	}
+	if !rc.priorRunning {
+		return instanceStateUnknown
+	}
+	return instanceStateStopped
+}
+
+func (i *installation) lockPreviousWorkspace(ctx context.Context, rc replacementContext) (func(), error) {
 	if !rc.hasOldReg || rc.oldReg.Workspace == "" {
 		if err := ctx.Err(); err != nil {
 			return nil, mapSetupContextError(err)
@@ -1623,7 +1693,7 @@ func writeCleanupWarning(w io.Writer, oldWorkspace, reason string) {
 	if w == nil || oldWorkspace == "" {
 		return
 	}
-	_, _ = fmt.Fprintf(w, "Warning: legacy static credential cleanup for %s did not complete (%s). The new workspace stays in native standby mode.\n",
+	_, _ = fmt.Fprintf(w, "Warning: legacy static credential cleanup for %s did not complete (%s).\n",
 		displayValue(oldWorkspace), reason)
 }
 
@@ -1749,7 +1819,7 @@ func (i *installation) loadResumeCandidate(
 		return setupReplacementRecord{}, registration{}, service.Command{}, "", setupCard{},
 			clikit.ConfigWithHint(
 				"staged replacement receipt has not been confirmed yet",
-				fmt.Sprintf("Run '%s setup --resume-enrollment' after signing in to recover the receipt.", i.launcherCommand()),
+				fmt.Sprintf("Recover the receipt with the existing session on this device: '%s setup --resume-enrollment'.", i.launcherCommand()),
 			)
 	}
 	reqMode, err := resolveResumeHostingMode(staged.RequestedHosting, i.hosting.nonSystemd)

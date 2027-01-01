@@ -58,8 +58,8 @@ func TestEnrollmentQueriesUseTenantIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	indexes := map[string][]string{
-		"CountActiveEnrollments":  {"idx_ws_workspace_enrollments_pending"},
-		"LockEnrollmentForRedeem": {"ws_workspace_enrollments_pkey"},
+		"CountActiveEnrollments":  {"idx_ws_enrollments_exchange"},
+		"LockEnrollmentForRedeem": {"uq_ws_workspace_enrollments_tenant_id"},
 		"FindEnrollmentByDigest":  {"uq_ws_workspace_enrollments_token"},
 		"PruneExpiredEnrollments": {"idx_ws_workspace_enrollments_pending", "idx_ws_workspace_enrollments_redeemed"},
 	}

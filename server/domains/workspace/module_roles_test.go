@@ -80,7 +80,11 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			t.Fatalf("duplicate procedure %s", method.Procedure)
 		}
 		seen[method.Procedure] = true
-		if method.Procedure == workspacev1connect.WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure {
+		switch method.Procedure {
+		case workspacev1connect.WorkspacePairingServiceRedeemWorkspaceEnrollmentProcedure,
+			workspacev1connect.WorkspacePairingServiceRedeemPortalEnrollmentProcedure,
+			workspacev1connect.WorkspacePairingServiceGetPortalEnrollmentProgressProcedure,
+			workspacev1connect.WorkspacePairingServiceCancelPortalEnrollmentByProofProcedure:
 			if method.Auth != commonv1.AuthRequirement_AUTH_REQUIREMENT_PUBLIC ||
 				method.Scope != commonv1.AuthScope_AUTH_SCOPE_UNSPECIFIED ||
 				method.Permission != "" || method.AllowMachine || method.SkipSessionRenewal {
@@ -100,6 +104,10 @@ func checkWorkspaceMounts(t *testing.T, mount func(*rpckit.ServiceRegistrar, *ht
 			workspacev1connect.WorkspaceServiceDeleteWorkspaceProcedure,
 			workspacev1connect.WorkspaceServiceBrowseDirectoryProcedure,
 			workspacev1connect.WorkspacePairingServiceGetWorkspaceEnrollmentReceiptProcedure,
+			workspacev1connect.WorkspacePairingServiceCreatePortalEnrollmentProcedure,
+			workspacev1connect.WorkspacePairingServiceGetPortalEnrollmentProcedure,
+			workspacev1connect.WorkspacePairingServiceDecidePortalEnrollmentProcedure,
+			workspacev1connect.WorkspacePairingServiceCancelPortalEnrollmentProcedure,
 			workspacev1connect.WorkspaceNativeBindingServiceBindWorkspaceNativeSessionProcedure,
 			workspacev1connect.WorkspaceNativeBindingServiceGetWorkspaceNativeBindingProcedure,
 			workspacev1connect.WorkspaceNativeBindingServiceRevokeWorkspaceNativeBindingProcedure:

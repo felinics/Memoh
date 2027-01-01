@@ -627,12 +627,14 @@ func snapshotOwnerServiceState(ctx context.Context, svc *ownerauth.Service) (own
 		return ownerBindingSnapshot{}, err
 	}
 	snap := ownerBindingSnapshot{
-		hasState:  true,
-		mode:      st.Mode,
-		userID:    strings.TrimSpace(st.UserID),
-		sessionID: strings.TrimSpace(st.SessionID),
-		server:    strings.TrimSpace(st.Server),
-		connector: strings.TrimSpace(st.Connector),
+		hasState:          true,
+		mode:              st.Mode,
+		userID:            strings.TrimSpace(st.UserID),
+		sessionID:         strings.TrimSpace(st.SessionID),
+		teamID:            st.TeamID,
+		contextGeneration: st.ContextGeneration,
+		server:            strings.TrimSpace(st.Server),
+		connector:         strings.TrimSpace(st.Connector),
 	}
 	if binding, hasBinding := svc.LinkBinding(); hasBinding {
 		snap.hasBinding = true
@@ -879,23 +881,25 @@ func (h *ownerRuntimeHost) markLinkConnected(gen int64) {
 		return
 	}
 	h.mu.Lock()
-	if h.connGeneration == gen {
+	if h.connGeneration == gen && (h.linkState == owneripc.LinkStateConnecting || h.linkState == owneripc.LinkStateReconnecting) {
 		h.linkState = owneripc.LinkStateConnected
 		h.ready = false
 	}
 	h.mu.Unlock()
 }
 
-func (h *ownerRuntimeHost) markLinkReady(gen int64, credID string) {
-	if h == nil || gen <= 0 {
-		return
+func (h *ownerRuntimeHost) markLinkReady(gen int64, credID string) bool {
+	if h == nil || gen <= 0 || credID == "" {
+		return false
 	}
 	h.mu.Lock()
-	if h.connGeneration == gen && h.activeCredID == strings.TrimSpace(credID) {
-		h.linkState = owneripc.LinkStateReady
-		h.ready = true
+	defer h.mu.Unlock()
+	if h.connGeneration != gen || h.activeCredID != credID || h.linkState != owneripc.LinkStateConnected {
+		return false
 	}
-	h.mu.Unlock()
+	h.linkState = owneripc.LinkStateReady
+	h.ready = true
+	return true
 }
 
 func (h *ownerRuntimeHost) markLinkDisconnected(gen int64) {
@@ -919,8 +923,7 @@ func (d *trackedLinkDialer) Identify(ctx context.Context) (upstream.Identity, er
 func (d *trackedLinkDialer) Dial(ctx context.Context, instanceID string) (upstream.Conn, error) {
 	gen := d.host.beginLinkAttempt(d.credentialID)
 	d.inner.OnReady = func() {
-		d.host.markLinkReady(gen, d.credentialID)
-		if d.extraOnReady != nil {
+		if d.host.markLinkReady(gen, d.credentialID) && d.extraOnReady != nil {
 			d.extraOnReady()
 		}
 	}

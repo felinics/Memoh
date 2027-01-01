@@ -53,6 +53,10 @@ type Enrollment struct {
 // CreateEnrollment serializes creation per tenant, prunes expired rows in bounded batches,
 // enforces the in-flight cap, and inserts an enrollment row using the database clock.
 func (s *Store) CreateEnrollment(ctx context.Context, tx db.Tx, e Enrollment, digest []byte) (Enrollment, error) {
+	return s.issueEnrollment(ctx, tx, e, digest, uuid.Nil())
+}
+
+func (s *Store) issueEnrollment(ctx context.Context, tx db.Tx, e Enrollment, digest []byte, browser uuid.UUID) (Enrollment, error) {
 	conn := raw.UnwrapTx(tx)
 	if err := s.q.LockEnrollmentTenant(ctx, conn, e.TenantID.String()); err != nil {
 		return Enrollment{}, translateError(err)
@@ -68,15 +72,29 @@ func (s *Store) CreateEnrollment(ctx context.Context, tx db.Tx, e Enrollment, di
 	}); err != nil {
 		return Enrollment{}, translateError(err)
 	}
-	active, err := s.q.CountActiveEnrollments(ctx, conn, sqlcgen.CountActiveEnrollmentsParams{
-		TenantID: e.TenantID,
-		DbNow:    dbNow,
-	})
+	if browser != uuid.Nil() {
+		if err = s.replaceIssuedPortal(ctx, tx, e, browser); err != nil {
+			return Enrollment{}, err
+		}
+	}
+	active, err := s.q.CountActiveEnrollments(ctx, conn, sqlcgen.CountActiveEnrollmentsParams{TenantID: e.TenantID, DbNow: dbNow})
 	if err != nil {
 		return Enrollment{}, translateError(err)
 	}
-	if active >= maxActiveEnrollments {
-		return Enrollment{}, apperr.New(apperr.KindResourceExhausted, "", "too many active workspace connect tokens")
+	if err = checkEnrollmentCapacity(active, maxActiveEnrollments); err != nil {
+		return Enrollment{}, err
+	}
+	if browser != uuid.Nil() {
+		row, insertErr := s.q.InsertPortalEnrollment(ctx, conn, sqlcgen.InsertPortalEnrollmentParams{
+			ID: e.ID, TenantID: e.TenantID, TokenSha256: digest, TokenPrefix: e.TokenPrefix,
+			Environment: e.Environment, DisplayName: e.DisplayName, OwnerScope: string(e.OwnerScope),
+			CreatedByActorID: e.CreatedByActorID, InitiatorBrowserSessionID: browser,
+		})
+		if insertErr != nil {
+			return Enrollment{}, translateError(insertErr)
+		}
+		e.CreatedAt, e.ExpiresAt = row.CreatedAt, row.ExpiresAt
+		return e, nil
 	}
 	ownerScope := e.OwnerScope
 	if ownerScope == "" {

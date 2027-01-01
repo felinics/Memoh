@@ -144,7 +144,14 @@ func (h *PairingHandler) RedeemWorkspaceEnrollment(ctx context.Context, req *wor
 	if err != nil {
 		return nil, err
 	}
-	receipt, err := h.svc.RedeemWorkspaceEnrollment(ctx, req.GetToken(), req.GetName(), scope, attemptID)
+	var expected uuid.UUID
+	if req.GetExpectedTenantId() != "" {
+		expected, err = iampub.ParseTenantUUID(req.GetExpectedTenantId())
+		if err != nil {
+			return nil, invalidID("expected_tenant_id")
+		}
+	}
+	receipt, err := h.svc.RedeemWorkspaceEnrollmentForTenant(ctx, req.GetToken(), req.GetName(), scope, attemptID, expected)
 	if err != nil {
 		return nil, err
 	}
@@ -207,8 +214,8 @@ func setNoStoreHeader(ctx context.Context) {
 }
 
 func requireAnonymousPairing(ctx context.Context) error {
-	if info, ok := connect.CallInfoForServerContext(ctx); ok && len(info.RequestHeader().Values(httpkit.HeaderAuthorization)) > 0 {
-		return apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "authorization header is not allowed on anonymous pairing endpoint")
+	if info, ok := connect.CallInfoForServerContext(ctx); ok && (len(info.RequestHeader().Values(httpkit.HeaderAuthorization)) > 0 || len(info.RequestHeader().Values("Cookie")) > 0) {
+		return apperr.New(apperr.KindUnauthenticated, authctx.CodeInvalidToken, "credentials are not allowed on anonymous pairing endpoints")
 	}
 	if _, authenticated := authctx.FromContext(ctx); authenticated {
 		return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "anonymous access required")

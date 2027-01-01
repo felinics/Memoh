@@ -53,13 +53,15 @@ type PersistedState struct {
 // PersistedStateSummary holds non-secret metadata loaded read-only from
 // <serviceDir>/owner/state.json. It never contains the root grant token.
 type PersistedStateSummary struct {
-	Mode         owneripc.Mode
-	LinkMigrated bool
-	LinkBinding  *LinkBinding
-	Server       string
-	Connector    string
-	UserID       string
-	SessionID    string
+	Mode              owneripc.Mode
+	LinkMigrated      bool
+	LinkBinding       *LinkBinding
+	Server            string
+	Connector         string
+	UserID            string
+	SessionID         string
+	TeamID            string
+	ContextGeneration uint64
 }
 
 // Validate checks that all LinkBinding fields are well-formed and non-empty.
@@ -160,20 +162,30 @@ func ReadStateSummary(serviceDir string) (PersistedStateSummary, bool, error) {
 	if err != nil || !found {
 		return PersistedStateSummary{}, false, err
 	}
+	st.Mode = st.effectiveMode()
 	var bindingCopy *LinkBinding
 	if st.LinkBinding != nil {
 		cp := *st.LinkBinding
 		bindingCopy = &cp
 	}
 	return PersistedStateSummary{
-		Mode:         st.Mode,
-		LinkMigrated: st.LinkMigrated,
-		LinkBinding:  bindingCopy,
-		Server:       st.Server,
-		Connector:    st.Connector,
-		UserID:       st.UserID,
-		SessionID:    st.SessionID,
+		Mode:              st.Mode,
+		LinkMigrated:      st.LinkMigrated,
+		LinkBinding:       bindingCopy,
+		Server:            st.Server,
+		Connector:         st.Connector,
+		UserID:            st.UserID,
+		SessionID:         st.SessionID,
+		TeamID:            st.TeamID,
+		ContextGeneration: st.ContextGeneration,
 	}, true, nil
+}
+
+func (st PersistedState) effectiveMode() owneripc.Mode {
+	if st.Mode == owneripc.ModeActive && st.ExpiresAt != nil && !time.Now().Before(*st.ExpiresAt) {
+		return owneripc.ModeExpired
+	}
+	return st.Mode
 }
 
 func (st PersistedState) validateActiveFields() error {
@@ -229,6 +241,9 @@ func writePersistedState(root *os.Root, st PersistedState) error {
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("ownerauth: encode state file: %w", err)
+	}
+	if len(raw) > maxStateFileBytes {
+		return ErrInvalidState
 	}
 	if writeErr := store.WriteAtomicPrivateDurable(root, StateFileName, raw); writeErr != nil {
 		return fmt.Errorf("ownerauth: persist state file: %w", writeErr)

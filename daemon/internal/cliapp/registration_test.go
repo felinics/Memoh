@@ -318,7 +318,7 @@ func TestSetupIgnoresStaleReceipt(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := out.String()
-	for _, want := range []string{"Installation complete", "◌ Starting", "Studio Mac", "Personal"} {
+	for _, want := range []string{"Registration saved", "◌ Starting", "Studio Mac", "Personal"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("missing %q in the installation summary", want)
 		}
@@ -326,7 +326,7 @@ func TestSetupIgnoresStaleReceipt(t *testing.T) {
 	if strings.Contains(text, "File tools") {
 		t.Fatalf("unexpected file tools toggle in setup summary: %q", text)
 	}
-	if strings.Contains(text, "● Online") ||
+	if strings.Contains(text, "Installation complete") || strings.Contains(text, "● Online") ||
 		strings.Contains(text, "Requested name") || !strings.HasSuffix(text, "╯\n") {
 		t.Fatal("expected a pending connection and the registered name in the card header")
 	}
@@ -341,12 +341,12 @@ func checkSetupProgress(t *testing.T, failure, text string, err error) {
 		strings.Contains(text, "platform-specific diagnostics") {
 		t.Fatal("expected the access warning without service manager output")
 	}
-	for _, label := range []string{"Installation complete", testWorkspace, "Access        Team", "Auto-start    Enabled"} {
+	for _, label := range []string{"Registration saved", testWorkspace, "Access        Team", "Auto-start    Enabled"} {
 		if strings.Contains(text, label) != (failure == "success") {
 			t.Fatalf("unexpected %q for %s: %s", label, failure, text)
 		}
 	}
-	if strings.Contains(text, "close this terminal") || strings.Contains(text, "Settings >") {
+	if strings.Contains(text, "Installation complete") || strings.Contains(text, "close this terminal") || strings.Contains(text, "Settings >") {
 		t.Fatal("unexpected setup footer")
 	}
 	if err == nil {

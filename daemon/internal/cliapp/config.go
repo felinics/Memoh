@@ -353,7 +353,7 @@ func daemonFlags(args []string, stderr io.Writer) (config, string, error) {
 		return config{}, "", err
 	} else if err != nil {
 		// The flag parser can quote the rejected value in its error.
-		if strings.Contains(err.Error(), "mc_wk_") || strings.Contains(err.Error(), "mc_enr_") {
+		if containsConfirmationSecret(err.Error()) {
 			return config{}, "", clikit.Usagef("invalid daemon option; see memoh daemon run --help")
 		}
 		return config{}, "", clikit.Usagef("%v", err)

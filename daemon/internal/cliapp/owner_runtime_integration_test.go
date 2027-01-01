@@ -76,6 +76,7 @@ type synthWorkspaceRec struct {
 }
 
 type syntheticNativeStack struct {
+	iamv1connect.UnimplementedNativeSessionServiceHandler
 	agentsessionv1connect.UnimplementedAgentObservationServiceHandler
 	agentsessionv1connect.UnimplementedAgentChatServiceHandler
 	workspacev1connect.UnimplementedWorkspaceServiceHandler

@@ -90,25 +90,26 @@ func (i *installation) startAndConfirmWithRequirement(ctx context.Context, r reg
 }
 
 func probeLocalDaemonReady(ctx context.Context, serviceDir string, r registration) bool {
+	ws, err := localWorkspaceStatus(ctx, serviceDir)
+	return err == nil && ws.RegistrationState == owneripc.RegistrationStateRegistered &&
+		strings.TrimSpace(ws.WorkspaceID) == strings.TrimSpace(r.Workspace) &&
+		sameNormalizedOrigin(ws.ServerOrigin, r.Server) &&
+		sameNormalizedOrigin(ws.ConnectorOrigin, r.Connector)
+}
+
+func localWorkspaceStatus(ctx context.Context, serviceDir string) (owneripc.WorkspaceStatusResponse, error) {
 	rec, err := owneripc.ReadEndpointRecord(serviceDir)
 	if err != nil {
-		return false
+		return owneripc.WorkspaceStatusResponse{}, err
 	}
 	client, err := owneripc.NewClientForRecord(rec, owneripc.ClientConfig{
 		ServiceDir:     serviceDir,
 		RequestTimeout: 500 * time.Millisecond,
 	})
 	if err != nil {
-		return false
+		return owneripc.WorkspaceStatusResponse{}, err
 	}
-	ws, err := client.WorkspaceStatus(ctx)
-	if err != nil {
-		return false
-	}
-	return ws.RegistrationState == owneripc.RegistrationStateRegistered &&
-		strings.TrimSpace(ws.WorkspaceID) == strings.TrimSpace(r.Workspace) &&
-		sameNormalizedOrigin(ws.ServerOrigin, r.Server) &&
-		sameNormalizedOrigin(ws.ConnectorOrigin, r.Connector)
+	return client.WorkspaceStatus(ctx)
 }
 
 func setupConfirmation(cfg config) func() {

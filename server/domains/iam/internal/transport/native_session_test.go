@@ -23,6 +23,7 @@ import (
 )
 
 type stubNativeSessionService struct {
+	transport.NativeSessionService
 	startRes     public.StartNativeLoginResult
 	inspectRes   public.NativeLoginDetails
 	pollRes      public.PollNativeLoginResult

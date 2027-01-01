@@ -57,6 +57,13 @@ func (s *Service) issueNativeTicketTx(
 	if err != nil {
 		return public.IssuedNativeTicket{}, err
 	}
+	pending, err := s.store.GetPendingConfirmation(txCtx, tx, in.SessionID)
+	if err != nil {
+		return public.IssuedNativeTicket{}, err
+	}
+	if gateErr := authorizePendingTicket(pending, sess, in); gateErr != nil {
+		return public.IssuedNativeTicket{}, gateErr
+	}
 	resolvedTenant, hasTenant, err := s.resolveTicketTenantTx(txCtx, tx, in, sess)
 	if err != nil {
 		return public.IssuedNativeTicket{}, err
@@ -66,6 +73,9 @@ func (s *Service) issueNativeTicketTx(
 		targetTenant = &resolvedTenant
 	}
 	expiresAt, ok := domain.ComputeNativeTicketExpiry(in.Audience, now, sess.ExpiresAt, sess.AbsoluteExpiresAt)
+	if pending != nil && pending.ConfirmExpiresAt.Before(expiresAt) {
+		expiresAt = pending.ConfirmExpiresAt
+	}
 	if !ok {
 		return public.IssuedNativeTicket{}, apperr.New(apperr.KindUnauthenticated, public.CodeNativeSessionExpired, "native session has expired")
 	}
@@ -190,6 +200,9 @@ func (s *Service) switchNativeTeamTx(txCtx context.Context, tx db.GlobalTx, in p
 	now := s.clock.Now()
 	sess, err := s.lockActiveNativeSessionTx(txCtx, tx, in.UserID, in.SessionID, in.ExpectedContextGeneration, false, now)
 	if err != nil {
+		return public.SwitchedNativeTeam{}, err
+	}
+	if err := s.requireConfirmed(txCtx, tx, in.SessionID); err != nil {
 		return public.SwitchedNativeTeam{}, err
 	}
 	if memErr := s.verifyActiveMemberInTx(txCtx, tx, in.TargetTenantID, in.UserID); memErr != nil {
@@ -369,9 +382,8 @@ func (s *Service) LockAndSetNativeLinkTenantTx(
 	if activeErr := requireActiveNativeSession(sess, now); activeErr != nil {
 		return iamspi.NativeSessionSnapshot{}, activeErr
 	}
-	var previous public.TenantID
-	if sess.LinkTenantID != nil {
-		previous = *sess.LinkTenantID
+	if gateErr := s.requireConfirmed(ctx, tx, sessionID); gateErr != nil {
+		return iamspi.NativeSessionSnapshot{}, gateErr
 	}
 	updated, err := s.store.UpdateNativeSessionLinkTenant(ctx, tx, sess.ID, expectedUserID, tenantID)
 	if err != nil {
@@ -379,7 +391,9 @@ func (s *Service) LockAndSetNativeLinkTenantTx(
 	}
 	updated.UserStatus = user.Status
 	snap := toSPISnapshot(updated, true)
-	snap.PreviousLinkTenantID = previous
+	if sess.LinkTenantID != nil {
+		snap.PreviousLinkTenantID = *sess.LinkTenantID
+	}
 	return snap, nil
 }
 

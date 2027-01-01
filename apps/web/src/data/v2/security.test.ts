@@ -21,6 +21,7 @@ import {
 } from './index'
 
 const SAMPLE_SECRETS = [
+  'mc_penr_dev_0123456789ABCDEFGHIJKL',
   'mc_enr_dev_0123456789ABCDEFGHIJKL',
   'mc_wk_prod_9876543210ZYXWVUTSRQPO',
   'mc_pat_dev_ABCDEFGHIJ0123456789ab',
@@ -35,7 +36,7 @@ describe('v2 workspace security redaction & CAPTCHA non-replay invariants', () =
     expect(typeof workspacePairingClient.getConnectStatus).toBe('function')
   })
 
-  it('scrubs mc_enr_, mc_wk_, mc_pat_, and mc_tk_ tokens from error-tracking events and breadcrumbs', () => {
+  it('scrubs mc_penr_, mc_enr_, mc_wk_, mc_pat_, and mc_tk_ tokens from error-tracking events and breadcrumbs', () => {
     for (const secret of SAMPLE_SECRETS) {
       expect(containsWorkspaceSecretMarker(secret)).toBe(true)
       const redacted = redactWorkspaceSecrets(`token=${secret}`)

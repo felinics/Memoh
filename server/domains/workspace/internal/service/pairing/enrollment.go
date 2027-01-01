@@ -89,6 +89,9 @@ func (s *Service) CreateConnectToken(ctx context.Context, tenant uuid.UUID, rawN
 	if err != nil {
 		return IssuedConnectToken{}, err
 	}
+	if err = s.checkLegacyIssuer(ctx, tenant, caller); err != nil {
+		return IssuedConnectToken{}, err
+	}
 	requiredPerm, err := shared.RequireCreateScope(ctx, caller, scope)
 	if err != nil {
 		return IssuedConnectToken{}, err
@@ -282,6 +285,11 @@ func (s *Service) GetConnectStatus(ctx context.Context, tenant, enrollmentID uui
 
 // RedeemWorkspaceEnrollment registers a workspace without granting connection authority.
 func (s *Service) RedeemWorkspaceEnrollment(ctx context.Context, rawToken, rawName string, scope domain.OwnerScope, attemptID uuid.UUID) (EnrollmentReceipt, error) {
+	return s.RedeemWorkspaceEnrollmentForTenant(ctx, rawToken, rawName, scope, attemptID, uuid.Nil())
+}
+
+// RedeemWorkspaceEnrollmentForTenant checks the device's tenant before any registration write.
+func (s *Service) RedeemWorkspaceEnrollmentForTenant(ctx context.Context, rawToken, rawName string, scope domain.OwnerScope, attemptID, expectedTenant uuid.UUID) (EnrollmentReceipt, error) {
 	if err := rejectIdentified(ctx); err != nil {
 		return EnrollmentReceipt{}, err
 	}
@@ -295,10 +303,14 @@ func (s *Service) RedeemWorkspaceEnrollment(ctx context.Context, rawToken, rawNa
 	if err != nil {
 		return EnrollmentReceipt{}, err
 	}
-	if found.OwnerScope != scope {
+	if !matchesEnrollmentTarget(found, scope, expectedTenant) {
 		return EnrollmentReceipt{}, invalidConnectToken()
 	}
 	return s.commitEnrollmentRedemption(ctx, found, sanitizeFallbackName(rawName), attemptID)
+}
+
+func matchesEnrollmentTarget(found store.Enrollment, scope domain.OwnerScope, expectedTenant uuid.UUID) bool {
+	return found.OwnerScope == scope && (expectedTenant == uuid.Nil() || expectedTenant == found.TenantID)
 }
 
 func (s *Service) lookupPendingEnrollment(ctx context.Context, rawToken string) (store.Enrollment, error) {
@@ -462,7 +474,7 @@ func (s *Service) lockRedeemable(txCtx context.Context, tx db.Tx, found store.En
 	if lockErr != nil {
 		return store.Enrollment{}, invalidConnectToken()
 	}
-	if locked.Status != store.EnrollmentStatusPending || locked.Environment != s.environment ||
+	if locked.TenantID != found.TenantID || locked.ID != found.ID || locked.Status != store.EnrollmentStatusPending || locked.Environment != s.environment ||
 		locked.OwnerScope != found.OwnerScope || locked.CreatedByActorID != found.CreatedByActorID {
 		return store.Enrollment{}, invalidConnectToken()
 	}

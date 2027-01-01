@@ -104,9 +104,12 @@ RETURNING id, user_id, active_tenant_id, link_tenant_id, context_generation, exp
 -- name: ResolveNativeRootGrant :one
 SELECT s.id, s.user_id, s.active_tenant_id, s.link_tenant_id, s.context_generation,
        s.expires_at, s.absolute_expires_at, s.revoked_at,
-       u.status AS user_status
+       u.status AS user_status, p.enrollment_id AS pending_enrollment_id,
+       p.workspace_credential_id AS pending_workspace_credential_id, p.confirm_expires_at,
+       (p.session_id IS NOT NULL AND p.confirm_expires_at <= clock_timestamp())::boolean AS confirmation_expired
 FROM public.iam_sessions AS s
 JOIN public.iam_users AS u ON u.id = s.user_id
+LEFT JOIN public.iam_native_session_pending_confirmations AS p ON p.session_id = s.id
 WHERE s.token_sha256 = $1
   AND s.session_source = 'native';
 
@@ -220,11 +223,15 @@ SELECT t.id, t.session_id, t.user_id, t.tenant_id, t.audience, t.context_generat
        s.context_generation AS session_context_generation,
        s.expires_at AS session_expires_at, s.absolute_expires_at AS session_absolute_expires_at,
        s.revoked_at AS session_revoked_at,
-       u.status AS user_status
+       u.status AS user_status,
+       (p.session_id IS NOT NULL AND p.confirm_expires_at <= clock_timestamp())::boolean AS confirmation_expired
 FROM public.iam_native_tickets AS t
 JOIN public.iam_sessions AS s ON s.id = t.session_id
 JOIN public.iam_users AS u ON u.id = t.user_id
+LEFT JOIN public.iam_native_session_pending_confirmations AS p ON p.session_id = s.id
 WHERE t.token_sha256 = sqlc.arg(token_sha256)
+  AND (p.session_id IS NULL OR (t.audience = 'LINK' AND t.workspace_credential_id = p.workspace_credential_id
+       AND t.tenant_id = p.link_tenant_id AND t.user_id = p.user_id))
   AND (SELECT NULLIF(current_setting('app.tenant_id', true), '')) IS NULL
   AND t.token_sha256 = (SELECT decode(NULLIF(current_setting('app.native_ticket_sha256', true), ''), 'hex'));
 
@@ -256,3 +263,55 @@ WHERE id IN (
     WHERE expires_at <= sqlc.arg(before)::timestamptz
     LIMIT sqlc.arg(batch_limit)::int
 );
+
+-- name: GetEnrollmentClaimTime :one
+SELECT clock_timestamp()::timestamptz AS claimed_at;
+
+-- name: GetEnrollmentBrowserSession :one
+SELECT s.id, s.user_id, s.created_at, s.expires_at, s.absolute_expires_at, u.status AS user_status,
+       u.credentials_revoked_at
+FROM public.iam_sessions AS s
+JOIN public.iam_users AS u ON u.id = s.user_id
+WHERE s.id = sqlc.arg(session_id) AND s.user_id = sqlc.arg(user_id)
+  AND s.session_source = 'browser' AND s.active_tenant_id IS NULL AND s.revoked_at IS NULL
+  AND s.expires_at > clock_timestamp() AND s.absolute_expires_at > clock_timestamp();
+
+-- User lock first; the caller must verify all requested sessions and deadlines after locking.
+-- name: LockEnrollmentSessions :many
+SELECT id, user_id, session_source, active_tenant_id, link_tenant_id, context_generation,
+       created_at, expires_at, absolute_expires_at, revoked_at, token_sha256
+FROM public.iam_sessions
+WHERE user_id = sqlc.arg(user_id) AND id = ANY(sqlc.arg(session_ids)::uuid[])
+ORDER BY id LIMIT 2
+FOR UPDATE;
+
+-- name: LockUnconfirmedNativeSession :one
+SELECT id, user_id, link_tenant_id, revoked_at FROM public.iam_sessions
+WHERE id = sqlc.arg(session_id) AND user_id = sqlc.arg(user_id) AND session_source = 'native'
+FOR UPDATE SKIP LOCKED;
+
+-- Insert only for a newly created native session, never a reused grant.
+-- name: InsertNativePendingConfirmation :exec
+INSERT INTO public.iam_native_session_pending_confirmations (
+    session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id, confirm_expires_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- The parent session lock serializes writes. No UPDATE privilege on the companion table.
+-- name: GetNativePendingConfirmation :one
+SELECT session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id,
+       confirm_expires_at, created_at, (confirm_expires_at > clock_timestamp())::boolean AS live
+FROM public.iam_native_session_pending_confirmations
+WHERE session_id = $1;
+
+-- name: DeleteNativePendingConfirmation :one
+DELETE FROM public.iam_native_session_pending_confirmations
+WHERE session_id = sqlc.arg(session_id) AND user_id = sqlc.arg(user_id)
+  AND enrollment_id = sqlc.arg(enrollment_id)
+RETURNING session_id, user_id, link_tenant_id, enrollment_id, workspace_id, workspace_credential_id,
+          confirm_expires_at, created_at, (confirm_expires_at > clock_timestamp())::boolean AS live;
+
+-- name: ListExpiredNativePendingConfirmations :many
+SELECT session_id, user_id, link_tenant_id, enrollment_id, confirm_expires_at
+FROM public.iam_native_session_pending_confirmations
+WHERE confirm_expires_at <= (SELECT clock_timestamp())
+ORDER BY confirm_expires_at, session_id LIMIT 50;

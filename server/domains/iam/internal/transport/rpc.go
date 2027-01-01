@@ -165,6 +165,9 @@ type AuthzService interface {
 
 // NativeSessionService is the narrow native-session sub-service contract used by NativeSessionHandler.
 type NativeSessionService interface {
+	ClaimWorkspaceEnrollment(context.Context, public.EnrollmentClaim) (public.NewEnrollmentReceipt, error)
+	ClaimWorkspaceEnrollmentReuse(context.Context, public.EnrollmentClaim, public.UserID, public.SessionID) (public.EnrollmentReceipt, error)
+	CompleteWorkspaceEnrollment(context.Context, iamspi.PortalCompletion) (time.Time, error)
 	StartNativeLogin(ctx context.Context, in public.StartNativeLoginInput) (public.StartNativeLoginResult, error)
 	InspectNativeLogin(ctx context.Context, actor public.SessionActor, rawUserCode, clientIP string) (public.NativeLoginDetails, error)
 	ApproveNativeLogin(ctx context.Context, actor public.SessionActor, rawUserCode string, selectedTenant *public.TenantID, clientIP string) error

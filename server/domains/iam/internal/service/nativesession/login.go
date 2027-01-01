@@ -34,6 +34,10 @@ const (
 
 var errRetryNativePoll = errors.New("retry native login poll after concurrent approval")
 
+type nativeClient struct {
+	userAgentSummary, ipMasked string
+}
+
 // StartNativeLogin initiates an anonymous RFC 8628 + PKCE native daemon login ceremony.
 func (s *Service) StartNativeLogin(ctx context.Context, in public.StartNativeLoginInput) (public.StartNativeLoginResult, error) {
 	if err := s.rates.LimitPublicRequest(ctx, rateLimitNativeStart, in.ClientIP, ""); err != nil {
@@ -374,14 +378,14 @@ func (s *Service) redeemLockedNativeLoginTx(
 	if !consumed {
 		return public.PollNativeLoginResult{}, apperr.New(apperr.KindPrecondition, public.CodeDeviceAlreadyConsumed, "native login authorization was already consumed")
 	}
-	return s.mintNativeSessionTx(txCtx, tx, lockedApprover, rec, activeTenant, now)
+	return s.mintNativeSessionTx(txCtx, tx, lockedApprover, nativeClient{rec.UserAgentSummary, rec.ClientIPMasked}, activeTenant, now)
 }
 
 func (s *Service) mintNativeSessionTx(
 	txCtx context.Context,
 	tx db.GlobalTx,
 	approver public.User,
-	rec domain.NativeAuthorizationRecord,
+	client nativeClient,
 	activeTenant *public.TenantID,
 	now time.Time,
 ) (public.PollNativeLoginResult, error) {
@@ -398,7 +402,7 @@ func (s *Service) mintNativeSessionTx(
 	idleTTL := min(s.customerSettings.SessionIdleTTLOrDefault(), maxTTL)
 	sessionRec, createErr := s.store.CreateNativeSession(
 		txCtx, tx, uuid.NewV4(), approver.ID, grantDigest[:],
-		rec.UserAgentSummary, rec.ClientIPMasked, activeTenant,
+		client.userAgentSummary, client.ipMasked, activeTenant,
 		now, now.Add(idleTTL), now.Add(maxTTL),
 	)
 	if createErr != nil {
@@ -407,7 +411,7 @@ func (s *Service) mintNativeSessionTx(
 	if auditErr := s.security.RecordEvent(txCtx, tx, domain.AuthSecurityEvent{
 		ID: uuid.NewV7(), OccurredAt: now, ActorType: shared.SecurityActorCustomer, ActorID: new(approver.ID.UUID()),
 		Action: shared.AuditNativeSessionCreated, TargetType: shared.AuditTargetSession, TargetID: public.FormatSessionID(sessionRec.ID),
-		Outcome: shared.SecurityOutcomeSuccess, IPMasked: rec.ClientIPMasked, UserAgentSummary: rec.UserAgentSummary,
+		Outcome: shared.SecurityOutcomeSuccess, IPMasked: client.ipMasked, UserAgentSummary: client.userAgentSummary,
 	}); auditErr != nil {
 		return public.PollNativeLoginResult{}, auditErr
 	}

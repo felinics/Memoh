@@ -304,11 +304,11 @@ func handlePeriodicUpdateDrain(ctx context.Context, updater *daemonUpdater, stde
 
 func daemonFailure(stderr io.Writer, err error) int {
 	if errors.Is(err, upstream.ErrRevoked) {
-		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session binding revoked; sign in and bind this workspace again")
+		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session binding revoked.", portalStartOver)
 		return clikit.ExitNoPerm
 	}
 	if errors.Is(err, upstream.ErrUnauthorized) {
-		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session authorization rejected; sign in and bind this workspace again")
+		_, _ = fmt.Fprintln(stderr, "memoh: workspace native session authorization rejected.", portalStartOver)
 		return clikit.ExitNoPerm
 	}
 	return commandFailure(stderr, "memohd", err)
@@ -414,6 +414,19 @@ func (l *ownerLinkLoop) run(ctx context.Context) error {
 	if err := l.ensureLocalReady(ctx); err != nil {
 		return err
 	}
+	if l.cfg.savedRegistration {
+		c, pending, err := foregroundPortalCompletion(l.ownerHost.serviceDir, l.cfg)
+		if err != nil {
+			return err
+		}
+		if pending {
+			return l.runWithPortalCompletion(ctx, c, completePortalEnrollment)
+		}
+	}
+	return l.runLinks(ctx)
+}
+
+func (l *ownerLinkLoop) runLinks(ctx context.Context) error {
 	for {
 		if ctx.Err() != nil {
 			return ctx.Err()

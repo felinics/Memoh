@@ -76,6 +76,175 @@ func (ConnectTokenStatus) EnumDescriptor() ([]byte, []int) {
 	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{0}
 }
 
+// ISSUED precedes the device snapshot. Terminal states never return to ISSUED.
+type PortalEnrollmentState int32
+
+const (
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_UNSPECIFIED       PortalEnrollmentState = 0
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_ISSUED            PortalEnrollmentState = 1
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL PortalEnrollmentState = 2
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_APPROVED          PortalEnrollmentState = 3
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND     PortalEnrollmentState = 4
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_COMPLETE          PortalEnrollmentState = 5
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_DENIED            PortalEnrollmentState = 6
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_CANCELED          PortalEnrollmentState = 7
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_EXPIRED           PortalEnrollmentState = 8
+	PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED   PortalEnrollmentState = 9
+)
+
+// Enum value maps for PortalEnrollmentState.
+var (
+	PortalEnrollmentState_name = map[int32]string{
+		0: "PORTAL_ENROLLMENT_STATE_UNSPECIFIED",
+		1: "PORTAL_ENROLLMENT_STATE_ISSUED",
+		2: "PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL",
+		3: "PORTAL_ENROLLMENT_STATE_APPROVED",
+		4: "PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND",
+		5: "PORTAL_ENROLLMENT_STATE_COMPLETE",
+		6: "PORTAL_ENROLLMENT_STATE_DENIED",
+		7: "PORTAL_ENROLLMENT_STATE_CANCELED",
+		8: "PORTAL_ENROLLMENT_STATE_EXPIRED",
+		9: "PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED",
+	}
+	PortalEnrollmentState_value = map[string]int32{
+		"PORTAL_ENROLLMENT_STATE_UNSPECIFIED":       0,
+		"PORTAL_ENROLLMENT_STATE_ISSUED":            1,
+		"PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL": 2,
+		"PORTAL_ENROLLMENT_STATE_APPROVED":          3,
+		"PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND":     4,
+		"PORTAL_ENROLLMENT_STATE_COMPLETE":          5,
+		"PORTAL_ENROLLMENT_STATE_DENIED":            6,
+		"PORTAL_ENROLLMENT_STATE_CANCELED":          7,
+		"PORTAL_ENROLLMENT_STATE_EXPIRED":           8,
+		"PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED":   9,
+	}
+)
+
+func (x PortalEnrollmentState) Enum() *PortalEnrollmentState {
+	p := new(PortalEnrollmentState)
+	*p = x
+	return p
+}
+
+func (x PortalEnrollmentState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortalEnrollmentState) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_pairing_proto_enumTypes[1].Descriptor()
+}
+
+func (PortalEnrollmentState) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_pairing_proto_enumTypes[1]
+}
+
+func (x PortalEnrollmentState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortalEnrollmentState.Descriptor instead.
+func (PortalEnrollmentState) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{1}
+}
+
+type PortalSessionMode int32
+
+const (
+	PortalSessionMode_PORTAL_SESSION_MODE_UNSPECIFIED   PortalSessionMode = 0
+	PortalSessionMode_PORTAL_SESSION_MODE_NEW_SESSION   PortalSessionMode = 1
+	PortalSessionMode_PORTAL_SESSION_MODE_REUSE_SESSION PortalSessionMode = 2
+)
+
+// Enum value maps for PortalSessionMode.
+var (
+	PortalSessionMode_name = map[int32]string{
+		0: "PORTAL_SESSION_MODE_UNSPECIFIED",
+		1: "PORTAL_SESSION_MODE_NEW_SESSION",
+		2: "PORTAL_SESSION_MODE_REUSE_SESSION",
+	}
+	PortalSessionMode_value = map[string]int32{
+		"PORTAL_SESSION_MODE_UNSPECIFIED":   0,
+		"PORTAL_SESSION_MODE_NEW_SESSION":   1,
+		"PORTAL_SESSION_MODE_REUSE_SESSION": 2,
+	}
+)
+
+func (x PortalSessionMode) Enum() *PortalSessionMode {
+	p := new(PortalSessionMode)
+	*p = x
+	return p
+}
+
+func (x PortalSessionMode) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortalSessionMode) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_pairing_proto_enumTypes[2].Descriptor()
+}
+
+func (PortalSessionMode) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_pairing_proto_enumTypes[2]
+}
+
+func (x PortalSessionMode) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortalSessionMode.Descriptor instead.
+func (PortalSessionMode) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{2}
+}
+
+type PortalEnrollmentDecision int32
+
+const (
+	PortalEnrollmentDecision_PORTAL_ENROLLMENT_DECISION_UNSPECIFIED PortalEnrollmentDecision = 0
+	PortalEnrollmentDecision_PORTAL_ENROLLMENT_DECISION_APPROVE     PortalEnrollmentDecision = 1
+	PortalEnrollmentDecision_PORTAL_ENROLLMENT_DECISION_DENY        PortalEnrollmentDecision = 2
+)
+
+// Enum value maps for PortalEnrollmentDecision.
+var (
+	PortalEnrollmentDecision_name = map[int32]string{
+		0: "PORTAL_ENROLLMENT_DECISION_UNSPECIFIED",
+		1: "PORTAL_ENROLLMENT_DECISION_APPROVE",
+		2: "PORTAL_ENROLLMENT_DECISION_DENY",
+	}
+	PortalEnrollmentDecision_value = map[string]int32{
+		"PORTAL_ENROLLMENT_DECISION_UNSPECIFIED": 0,
+		"PORTAL_ENROLLMENT_DECISION_APPROVE":     1,
+		"PORTAL_ENROLLMENT_DECISION_DENY":        2,
+	}
+)
+
+func (x PortalEnrollmentDecision) Enum() *PortalEnrollmentDecision {
+	p := new(PortalEnrollmentDecision)
+	*p = x
+	return p
+}
+
+func (x PortalEnrollmentDecision) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PortalEnrollmentDecision) Descriptor() protoreflect.EnumDescriptor {
+	return file_memoh_workspace_v1_pairing_proto_enumTypes[3].Descriptor()
+}
+
+func (PortalEnrollmentDecision) Type() protoreflect.EnumType {
+	return &file_memoh_workspace_v1_pairing_proto_enumTypes[3]
+}
+
+func (x PortalEnrollmentDecision) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PortalEnrollmentDecision.Descriptor instead.
+func (PortalEnrollmentDecision) EnumDescriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{3}
+}
+
 // CreateConnectTokenRequest issues a short-lived single-use enrollment token alongside secret-free npm setup commands.
 type CreateConnectTokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -398,9 +567,11 @@ type RedeemWorkspaceEnrollmentRequest struct {
 	// Assertion only; the anonymous device cannot override the token scope.
 	OwnerScope WorkspaceOwnerScope `protobuf:"varint,3,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
 	// Random nonzero UUID saved before redemption for authenticated recovery.
-	AttemptId     string `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	AttemptId string `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	// Tenant TypeID (tnt_<base32>) checked before consumption. Empty for older clients.
+	ExpectedTenantId string `protobuf:"bytes,5,opt,name=expected_tenant_id,json=expectedTenantId,proto3" json:"expected_tenant_id,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *RedeemWorkspaceEnrollmentRequest) Reset() {
@@ -457,6 +628,13 @@ func (x *RedeemWorkspaceEnrollmentRequest) GetOwnerScope() WorkspaceOwnerScope {
 func (x *RedeemWorkspaceEnrollmentRequest) GetAttemptId() string {
 	if x != nil {
 		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *RedeemWorkspaceEnrollmentRequest) GetExpectedTenantId() string {
+	if x != nil {
+		return x.ExpectedTenantId
 	}
 	return ""
 }
@@ -1075,6 +1253,1320 @@ func (x *RevokeWorkspaceNativeBindingResponse) GetRevoked() bool {
 	return false
 }
 
+type CreatePortalEnrollmentRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Defaults to "Workspace", never a device identifier.
+	DisplayName string              `protobuf:"bytes,1,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	OwnerScope  WorkspaceOwnerScope `protobuf:"varint,2,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	// Installer input only; not persisted at issuance.
+	Workdir       string `protobuf:"bytes,3,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePortalEnrollmentRequest) Reset() {
+	*x = CreatePortalEnrollmentRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePortalEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePortalEnrollmentRequest) ProtoMessage() {}
+
+func (x *CreatePortalEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePortalEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*CreatePortalEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CreatePortalEnrollmentRequest) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *CreatePortalEnrollmentRequest) GetWorkdir() string {
+	if x != nil {
+		return x.Workdir
+	}
+	return ""
+}
+
+// Immutable installer metadata for checking both secret-free commands.
+type PortalInstallTarget struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	BaseUrl          string                 `protobuf:"bytes,1,opt,name=base_url,json=baseUrl,proto3" json:"base_url,omitempty"`
+	Version          string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	PosixScriptSha   string                 `protobuf:"bytes,3,opt,name=posix_script_sha,json=posixScriptSha,proto3" json:"posix_script_sha,omitempty"`
+	WindowsScriptSha string                 `protobuf:"bytes,4,opt,name=windows_script_sha,json=windowsScriptSha,proto3" json:"windows_script_sha,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *PortalInstallTarget) Reset() {
+	*x = PortalInstallTarget{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortalInstallTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortalInstallTarget) ProtoMessage() {}
+
+func (x *PortalInstallTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortalInstallTarget.ProtoReflect.Descriptor instead.
+func (*PortalInstallTarget) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *PortalInstallTarget) GetBaseUrl() string {
+	if x != nil {
+		return x.BaseUrl
+	}
+	return ""
+}
+
+func (x *PortalInstallTarget) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *PortalInstallTarget) GetPosixScriptSha() string {
+	if x != nil {
+		return x.PosixScriptSha
+	}
+	return ""
+}
+
+func (x *PortalInstallTarget) GetWindowsScriptSha() string {
+	if x != nil {
+		return x.WindowsScriptSha
+	}
+	return ""
+}
+
+type CreatePortalEnrollmentResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Enrollment TypeID (wen_<base32>).
+	EnrollmentId string `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`
+	// Returned exactly once, separately from both commands (mc_penr_<env>_<payload>).
+	Token             string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	CommandPosix      string                 `protobuf:"bytes,3,opt,name=command_posix,json=commandPosix,proto3" json:"command_posix,omitempty"`
+	CommandPowershell string                 `protobuf:"bytes,4,opt,name=command_powershell,json=commandPowershell,proto3" json:"command_powershell,omitempty"`
+	InstallTarget     *PortalInstallTarget   `protobuf:"bytes,5,opt,name=install_target,json=installTarget,proto3" json:"install_target,omitempty"`
+	ExchangeExpiresAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=exchange_expires_at,json=exchangeExpiresAt,proto3" json:"exchange_expires_at,omitempty"`
+	ProtocolVersion   string                 `protobuf:"bytes,7,opt,name=protocol_version,json=protocolVersion,proto3" json:"protocol_version,omitempty"`
+	ScopeVersion      string                 `protobuf:"bytes,8,opt,name=scope_version,json=scopeVersion,proto3" json:"scope_version,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *CreatePortalEnrollmentResponse) Reset() {
+	*x = CreatePortalEnrollmentResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePortalEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePortalEnrollmentResponse) ProtoMessage() {}
+
+func (x *CreatePortalEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePortalEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*CreatePortalEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CreatePortalEnrollmentResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentResponse) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentResponse) GetCommandPosix() string {
+	if x != nil {
+		return x.CommandPosix
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentResponse) GetCommandPowershell() string {
+	if x != nil {
+		return x.CommandPowershell
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentResponse) GetInstallTarget() *PortalInstallTarget {
+	if x != nil {
+		return x.InstallTarget
+	}
+	return nil
+}
+
+func (x *CreatePortalEnrollmentResponse) GetExchangeExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExchangeExpiresAt
+	}
+	return nil
+}
+
+func (x *CreatePortalEnrollmentResponse) GetProtocolVersion() string {
+	if x != nil {
+		return x.ProtocolVersion
+	}
+	return ""
+}
+
+func (x *CreatePortalEnrollmentResponse) GetScopeVersion() string {
+	if x != nil {
+		return x.ScopeVersion
+	}
+	return ""
+}
+
+// Browser-only snapshot. Omit hostname, device_name and workdir on expiry or termination.
+type PortalEnrollmentProjection struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId        string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	State               PortalEnrollmentState  `protobuf:"varint,2,opt,name=state,proto3,enum=memoh.workspace.v1.PortalEnrollmentState" json:"state,omitempty"`
+	Revision            int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	AttemptId           string                 `protobuf:"bytes,4,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`                                 // Device UUID, absent before exchange.
+	ReservedWorkspaceId string                 `protobuf:"bytes,5,opt,name=reserved_workspace_id,json=reservedWorkspaceId,proto3" json:"reserved_workspace_id,omitempty"` // wks_<base32>
+	WorkspaceId         string                 `protobuf:"bytes,6,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`                           // wks_<base32>, only after binding.
+	OwnerScope          WorkspaceOwnerScope    `protobuf:"varint,7,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	SessionMode         PortalSessionMode      `protobuf:"varint,8,opt,name=session_mode,json=sessionMode,proto3,enum=memoh.workspace.v1.PortalSessionMode" json:"session_mode,omitempty"`
+	// Read-only visual comparison aid, not a credential or proof of hardware identity.
+	VerificationFingerprint string                 `protobuf:"bytes,9,opt,name=verification_fingerprint,json=verificationFingerprint,proto3" json:"verification_fingerprint,omitempty"`
+	Hostname                string                 `protobuf:"bytes,10,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	DeviceName              string                 `protobuf:"bytes,11,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	Platform                string                 `protobuf:"bytes,12,opt,name=platform,proto3" json:"platform,omitempty"`
+	Arch                    string                 `protobuf:"bytes,13,opt,name=arch,proto3" json:"arch,omitempty"`
+	Workdir                 string                 `protobuf:"bytes,14,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	ClientVersion           string                 `protobuf:"bytes,15,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
+	WorkspaceDisplayName    string                 `protobuf:"bytes,16,opt,name=workspace_display_name,json=workspaceDisplayName,proto3" json:"workspace_display_name,omitempty"`
+	InitiatorDisplay        string                 `protobuf:"bytes,17,opt,name=initiator_display,json=initiatorDisplay,proto3" json:"initiator_display,omitempty"`
+	TenantId                string                 `protobuf:"bytes,18,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"` // tnt_<base32>
+	TenantName              string                 `protobuf:"bytes,19,opt,name=tenant_name,json=tenantName,proto3" json:"tenant_name,omitempty"`
+	ExpectedOldWorkspaceId  string                 `protobuf:"bytes,20,opt,name=expected_old_workspace_id,json=expectedOldWorkspaceId,proto3" json:"expected_old_workspace_id,omitempty"` // wks_<base32>
+	ExchangeExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,21,opt,name=exchange_expires_at,json=exchangeExpiresAt,proto3" json:"exchange_expires_at,omitempty"`
+	ApprovalExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,22,opt,name=approval_expires_at,json=approvalExpiresAt,proto3" json:"approval_expires_at,omitempty"`
+	ClaimExpiresAt          *timestamppb.Timestamp `protobuf:"bytes,23,opt,name=claim_expires_at,json=claimExpiresAt,proto3" json:"claim_expires_at,omitempty"`
+	ConfirmExpiresAt        *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=confirm_expires_at,json=confirmExpiresAt,proto3" json:"confirm_expires_at,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *PortalEnrollmentProjection) Reset() {
+	*x = PortalEnrollmentProjection{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PortalEnrollmentProjection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PortalEnrollmentProjection) ProtoMessage() {}
+
+func (x *PortalEnrollmentProjection) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PortalEnrollmentProjection.ProtoReflect.Descriptor instead.
+func (*PortalEnrollmentProjection) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *PortalEnrollmentProjection) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetState() PortalEnrollmentState {
+	if x != nil {
+		return x.State
+	}
+	return PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_UNSPECIFIED
+}
+
+func (x *PortalEnrollmentProjection) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *PortalEnrollmentProjection) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetReservedWorkspaceId() string {
+	if x != nil {
+		return x.ReservedWorkspaceId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *PortalEnrollmentProjection) GetSessionMode() PortalSessionMode {
+	if x != nil {
+		return x.SessionMode
+	}
+	return PortalSessionMode_PORTAL_SESSION_MODE_UNSPECIFIED
+}
+
+func (x *PortalEnrollmentProjection) GetVerificationFingerprint() string {
+	if x != nil {
+		return x.VerificationFingerprint
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetDeviceName() string {
+	if x != nil {
+		return x.DeviceName
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetWorkdir() string {
+	if x != nil {
+		return x.Workdir
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetClientVersion() string {
+	if x != nil {
+		return x.ClientVersion
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetWorkspaceDisplayName() string {
+	if x != nil {
+		return x.WorkspaceDisplayName
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetInitiatorDisplay() string {
+	if x != nil {
+		return x.InitiatorDisplay
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetTenantName() string {
+	if x != nil {
+		return x.TenantName
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetExpectedOldWorkspaceId() string {
+	if x != nil {
+		return x.ExpectedOldWorkspaceId
+	}
+	return ""
+}
+
+func (x *PortalEnrollmentProjection) GetExchangeExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExchangeExpiresAt
+	}
+	return nil
+}
+
+func (x *PortalEnrollmentProjection) GetApprovalExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApprovalExpiresAt
+	}
+	return nil
+}
+
+func (x *PortalEnrollmentProjection) GetClaimExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ClaimExpiresAt
+	}
+	return nil
+}
+
+func (x *PortalEnrollmentProjection) GetConfirmExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ConfirmExpiresAt
+	}
+	return nil
+}
+
+type GetPortalEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId  string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPortalEnrollmentRequest) Reset() {
+	*x = GetPortalEnrollmentRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPortalEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPortalEnrollmentRequest) ProtoMessage() {}
+
+func (x *GetPortalEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPortalEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*GetPortalEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *GetPortalEnrollmentRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+type GetPortalEnrollmentResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Projection    *PortalEnrollmentProjection `protobuf:"bytes,1,opt,name=projection,proto3" json:"projection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPortalEnrollmentResponse) Reset() {
+	*x = GetPortalEnrollmentResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPortalEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPortalEnrollmentResponse) ProtoMessage() {}
+
+func (x *GetPortalEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPortalEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*GetPortalEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetPortalEnrollmentResponse) GetProjection() *PortalEnrollmentProjection {
+	if x != nil {
+		return x.Projection
+	}
+	return nil
+}
+
+type DecidePortalEnrollmentRequest struct {
+	state               protoimpl.MessageState   `protogen:"open.v1"`
+	EnrollmentId        string                   `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`                        // wen_<base32>
+	AttemptId           string                   `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`                                 // UUID
+	ReservedWorkspaceId string                   `protobuf:"bytes,3,opt,name=reserved_workspace_id,json=reservedWorkspaceId,proto3" json:"reserved_workspace_id,omitempty"` // wks_<base32>
+	OwnerScope          WorkspaceOwnerScope      `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	Revision            int64                    `protobuf:"varint,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	Decision            PortalEnrollmentDecision `protobuf:"varint,6,opt,name=decision,proto3,enum=memoh.workspace.v1.PortalEnrollmentDecision" json:"decision,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *DecidePortalEnrollmentRequest) Reset() {
+	*x = DecidePortalEnrollmentRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecidePortalEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecidePortalEnrollmentRequest) ProtoMessage() {}
+
+func (x *DecidePortalEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecidePortalEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*DecidePortalEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *DecidePortalEnrollmentRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *DecidePortalEnrollmentRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *DecidePortalEnrollmentRequest) GetReservedWorkspaceId() string {
+	if x != nil {
+		return x.ReservedWorkspaceId
+	}
+	return ""
+}
+
+func (x *DecidePortalEnrollmentRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *DecidePortalEnrollmentRequest) GetRevision() int64 {
+	if x != nil {
+		return x.Revision
+	}
+	return 0
+}
+
+func (x *DecidePortalEnrollmentRequest) GetDecision() PortalEnrollmentDecision {
+	if x != nil {
+		return x.Decision
+	}
+	return PortalEnrollmentDecision_PORTAL_ENROLLMENT_DECISION_UNSPECIFIED
+}
+
+type DecidePortalEnrollmentResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Projection    *PortalEnrollmentProjection `protobuf:"bytes,1,opt,name=projection,proto3" json:"projection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecidePortalEnrollmentResponse) Reset() {
+	*x = DecidePortalEnrollmentResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecidePortalEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecidePortalEnrollmentResponse) ProtoMessage() {}
+
+func (x *DecidePortalEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecidePortalEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*DecidePortalEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *DecidePortalEnrollmentResponse) GetProjection() *PortalEnrollmentProjection {
+	if x != nil {
+		return x.Projection
+	}
+	return nil
+}
+
+type CancelPortalEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId  string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"` // wen_<base32>
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPortalEnrollmentRequest) Reset() {
+	*x = CancelPortalEnrollmentRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPortalEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPortalEnrollmentRequest) ProtoMessage() {}
+
+func (x *CancelPortalEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPortalEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*CancelPortalEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *CancelPortalEnrollmentRequest) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+type CancelPortalEnrollmentResponse struct {
+	state         protoimpl.MessageState      `protogen:"open.v1"`
+	Projection    *PortalEnrollmentProjection `protobuf:"bytes,1,opt,name=projection,proto3" json:"projection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPortalEnrollmentResponse) Reset() {
+	*x = CancelPortalEnrollmentResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPortalEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPortalEnrollmentResponse) ProtoMessage() {}
+
+func (x *CancelPortalEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPortalEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*CancelPortalEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *CancelPortalEnrollmentResponse) GetProjection() *PortalEnrollmentProjection {
+	if x != nil {
+		return x.Projection
+	}
+	return nil
+}
+
+type RedeemPortalEnrollmentRequest struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Token     string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`                          // mc_penr_<env>_<payload>
+	AttemptId string                 `protobuf:"bytes,2,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"` // Fresh nonzero UUID.
+	// Unpadded Base64URL of SHA-256(ASCII(code_verifier)), as in PKCE S256.
+	CodeChallenge string `protobuf:"bytes,3,opt,name=code_challenge,json=codeChallenge,proto3" json:"code_challenge,omitempty"`
+	// Raw 32-byte SHA-256(ASCII(poll_proof)); independent of the verifier.
+	PollProofSha256 []byte              `protobuf:"bytes,4,opt,name=poll_proof_sha256,json=pollProofSha256,proto3" json:"poll_proof_sha256,omitempty"`
+	OwnerScope      WorkspaceOwnerScope `protobuf:"varint,5,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	Hostname        string              `protobuf:"bytes,6,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	DeviceName      string              `protobuf:"bytes,7,opt,name=device_name,json=deviceName,proto3" json:"device_name,omitempty"`
+	// Cannot override the issued display name or substitute the hostname.
+	WorkspaceName             string            `protobuf:"bytes,8,opt,name=workspace_name,json=workspaceName,proto3" json:"workspace_name,omitempty"`
+	Workdir                   string            `protobuf:"bytes,9,opt,name=workdir,proto3" json:"workdir,omitempty"`
+	Platform                  string            `protobuf:"bytes,10,opt,name=platform,proto3" json:"platform,omitempty"`
+	Arch                      string            `protobuf:"bytes,11,opt,name=arch,proto3" json:"arch,omitempty"`
+	ClientVersion             string            `protobuf:"bytes,12,opt,name=client_version,json=clientVersion,proto3" json:"client_version,omitempty"`
+	SessionMode               PortalSessionMode `protobuf:"varint,13,opt,name=session_mode,json=sessionMode,proto3,enum=memoh.workspace.v1.PortalSessionMode" json:"session_mode,omitempty"`
+	ExpectedReuseSessionId    string            `protobuf:"bytes,14,opt,name=expected_reuse_session_id,json=expectedReuseSessionId,proto3" json:"expected_reuse_session_id,omitempty"`    // ses_<base32>
+	ExpectedOldWorkspaceId    string            `protobuf:"bytes,15,opt,name=expected_old_workspace_id,json=expectedOldWorkspaceId,proto3" json:"expected_old_workspace_id,omitempty"`    // wks_<base32>
+	ExpectedOldCredentialId   string            `protobuf:"bytes,16,opt,name=expected_old_credential_id,json=expectedOldCredentialId,proto3" json:"expected_old_credential_id,omitempty"` // wcr_<base32>
+	ExpectedOldAccessRevision *int64            `protobuf:"varint,17,opt,name=expected_old_access_revision,json=expectedOldAccessRevision,proto3,oneof" json:"expected_old_access_revision,omitempty"`
+	ExpectedContextGeneration *int64            `protobuf:"varint,18,opt,name=expected_context_generation,json=expectedContextGeneration,proto3,oneof" json:"expected_context_generation,omitempty"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *RedeemPortalEnrollmentRequest) Reset() {
+	*x = RedeemPortalEnrollmentRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemPortalEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemPortalEnrollmentRequest) ProtoMessage() {}
+
+func (x *RedeemPortalEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemPortalEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*RedeemPortalEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetCodeChallenge() string {
+	if x != nil {
+		return x.CodeChallenge
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetPollProofSha256() []byte {
+	if x != nil {
+		return x.PollProofSha256
+	}
+	return nil
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetDeviceName() string {
+	if x != nil {
+		return x.DeviceName
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetWorkspaceName() string {
+	if x != nil {
+		return x.WorkspaceName
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetWorkdir() string {
+	if x != nil {
+		return x.Workdir
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetPlatform() string {
+	if x != nil {
+		return x.Platform
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetClientVersion() string {
+	if x != nil {
+		return x.ClientVersion
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetSessionMode() PortalSessionMode {
+	if x != nil {
+		return x.SessionMode
+	}
+	return PortalSessionMode_PORTAL_SESSION_MODE_UNSPECIFIED
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetExpectedReuseSessionId() string {
+	if x != nil {
+		return x.ExpectedReuseSessionId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetExpectedOldWorkspaceId() string {
+	if x != nil {
+		return x.ExpectedOldWorkspaceId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetExpectedOldCredentialId() string {
+	if x != nil {
+		return x.ExpectedOldCredentialId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetExpectedOldAccessRevision() int64 {
+	if x != nil && x.ExpectedOldAccessRevision != nil {
+		return *x.ExpectedOldAccessRevision
+	}
+	return 0
+}
+
+func (x *RedeemPortalEnrollmentRequest) GetExpectedContextGeneration() int64 {
+	if x != nil && x.ExpectedContextGeneration != nil {
+		return *x.ExpectedContextGeneration
+	}
+	return 0
+}
+
+type RedeemPortalEnrollmentResponse struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	EnrollmentId            string                 `protobuf:"bytes,1,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`                        // wen_<base32>
+	TenantId                string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`                                    // tnt_<base32>
+	ReservedWorkspaceId     string                 `protobuf:"bytes,3,opt,name=reserved_workspace_id,json=reservedWorkspaceId,proto3" json:"reserved_workspace_id,omitempty"` // wks_<base32>
+	OwnerScope              WorkspaceOwnerScope    `protobuf:"varint,4,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	SessionMode             PortalSessionMode      `protobuf:"varint,5,opt,name=session_mode,json=sessionMode,proto3,enum=memoh.workspace.v1.PortalSessionMode" json:"session_mode,omitempty"`
+	VerificationFingerprint string                 `protobuf:"bytes,6,opt,name=verification_fingerprint,json=verificationFingerprint,proto3" json:"verification_fingerprint,omitempty"`
+	ApprovalExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=approval_expires_at,json=approvalExpiresAt,proto3" json:"approval_expires_at,omitempty"`
+	PollIntervalSeconds     int32                  `protobuf:"varint,8,opt,name=poll_interval_seconds,json=pollIntervalSeconds,proto3" json:"poll_interval_seconds,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *RedeemPortalEnrollmentResponse) Reset() {
+	*x = RedeemPortalEnrollmentResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RedeemPortalEnrollmentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RedeemPortalEnrollmentResponse) ProtoMessage() {}
+
+func (x *RedeemPortalEnrollmentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RedeemPortalEnrollmentResponse.ProtoReflect.Descriptor instead.
+func (*RedeemPortalEnrollmentResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetReservedWorkspaceId() string {
+	if x != nil {
+		return x.ReservedWorkspaceId
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetSessionMode() PortalSessionMode {
+	if x != nil {
+		return x.SessionMode
+	}
+	return PortalSessionMode_PORTAL_SESSION_MODE_UNSPECIFIED
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetVerificationFingerprint() string {
+	if x != nil {
+		return x.VerificationFingerprint
+	}
+	return ""
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetApprovalExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApprovalExpiresAt
+	}
+	return nil
+}
+
+func (x *RedeemPortalEnrollmentResponse) GetPollIntervalSeconds() int32 {
+	if x != nil {
+		return x.PollIntervalSeconds
+	}
+	return 0
+}
+
+type GetPortalEnrollmentProgressRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"` // UUID
+	PollProof     string                 `protobuf:"bytes,2,opt,name=poll_proof,json=pollProof,proto3" json:"poll_proof,omitempty"` // Original 43-character Base64URL secret.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPortalEnrollmentProgressRequest) Reset() {
+	*x = GetPortalEnrollmentProgressRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPortalEnrollmentProgressRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPortalEnrollmentProgressRequest) ProtoMessage() {}
+
+func (x *GetPortalEnrollmentProgressRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPortalEnrollmentProgressRequest.ProtoReflect.Descriptor instead.
+func (*GetPortalEnrollmentProgressRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *GetPortalEnrollmentProgressRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *GetPortalEnrollmentProgressRequest) GetPollProof() string {
+	if x != nil {
+		return x.PollProof
+	}
+	return ""
+}
+
+type GetPortalEnrollmentProgressResponse struct {
+	state                   protoimpl.MessageState `protogen:"open.v1"`
+	State                   PortalEnrollmentState  `protobuf:"varint,1,opt,name=state,proto3,enum=memoh.workspace.v1.PortalEnrollmentState" json:"state,omitempty"`
+	EnrollmentId            string                 `protobuf:"bytes,2,opt,name=enrollment_id,json=enrollmentId,proto3" json:"enrollment_id,omitempty"`                        // wen_<base32>
+	TenantId                string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`                                    // tnt_<base32>
+	ReservedWorkspaceId     string                 `protobuf:"bytes,4,opt,name=reserved_workspace_id,json=reservedWorkspaceId,proto3" json:"reserved_workspace_id,omitempty"` // wks_<base32>
+	OwnerScope              WorkspaceOwnerScope    `protobuf:"varint,5,opt,name=owner_scope,json=ownerScope,proto3,enum=memoh.workspace.v1.WorkspaceOwnerScope" json:"owner_scope,omitempty"`
+	SessionMode             PortalSessionMode      `protobuf:"varint,6,opt,name=session_mode,json=sessionMode,proto3,enum=memoh.workspace.v1.PortalSessionMode" json:"session_mode,omitempty"`
+	VerificationFingerprint string                 `protobuf:"bytes,7,opt,name=verification_fingerprint,json=verificationFingerprint,proto3" json:"verification_fingerprint,omitempty"`
+	ApprovalExpiresAt       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=approval_expires_at,json=approvalExpiresAt,proto3" json:"approval_expires_at,omitempty"`
+	ClaimExpiresAt          *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=claim_expires_at,json=claimExpiresAt,proto3" json:"claim_expires_at,omitempty"`
+	PollIntervalSeconds     int32                  `protobuf:"varint,10,opt,name=poll_interval_seconds,json=pollIntervalSeconds,proto3" json:"poll_interval_seconds,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *GetPortalEnrollmentProgressResponse) Reset() {
+	*x = GetPortalEnrollmentProgressResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPortalEnrollmentProgressResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPortalEnrollmentProgressResponse) ProtoMessage() {}
+
+func (x *GetPortalEnrollmentProgressResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPortalEnrollmentProgressResponse.ProtoReflect.Descriptor instead.
+func (*GetPortalEnrollmentProgressResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetState() PortalEnrollmentState {
+	if x != nil {
+		return x.State
+	}
+	return PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_UNSPECIFIED
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetEnrollmentId() string {
+	if x != nil {
+		return x.EnrollmentId
+	}
+	return ""
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetReservedWorkspaceId() string {
+	if x != nil {
+		return x.ReservedWorkspaceId
+	}
+	return ""
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetOwnerScope() WorkspaceOwnerScope {
+	if x != nil {
+		return x.OwnerScope
+	}
+	return WorkspaceOwnerScope_WORKSPACE_OWNER_SCOPE_UNSPECIFIED
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetSessionMode() PortalSessionMode {
+	if x != nil {
+		return x.SessionMode
+	}
+	return PortalSessionMode_PORTAL_SESSION_MODE_UNSPECIFIED
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetVerificationFingerprint() string {
+	if x != nil {
+		return x.VerificationFingerprint
+	}
+	return ""
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetApprovalExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApprovalExpiresAt
+	}
+	return nil
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetClaimExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ClaimExpiresAt
+	}
+	return nil
+}
+
+func (x *GetPortalEnrollmentProgressResponse) GetPollIntervalSeconds() int32 {
+	if x != nil {
+		return x.PollIntervalSeconds
+	}
+	return 0
+}
+
+type CancelPortalEnrollmentByProofRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId     string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"` // UUID
+	PollProof     string                 `protobuf:"bytes,2,opt,name=poll_proof,json=pollProof,proto3" json:"poll_proof,omitempty"` // Original 43-character Base64URL secret.
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPortalEnrollmentByProofRequest) Reset() {
+	*x = CancelPortalEnrollmentByProofRequest{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPortalEnrollmentByProofRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPortalEnrollmentByProofRequest) ProtoMessage() {}
+
+func (x *CancelPortalEnrollmentByProofRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPortalEnrollmentByProofRequest.ProtoReflect.Descriptor instead.
+func (*CancelPortalEnrollmentByProofRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *CancelPortalEnrollmentByProofRequest) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *CancelPortalEnrollmentByProofRequest) GetPollProof() string {
+	if x != nil {
+		return x.PollProof
+	}
+	return ""
+}
+
+type CancelPortalEnrollmentByProofResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	State         PortalEnrollmentState  `protobuf:"varint,1,opt,name=state,proto3,enum=memoh.workspace.v1.PortalEnrollmentState" json:"state,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelPortalEnrollmentByProofResponse) Reset() {
+	*x = CancelPortalEnrollmentByProofResponse{}
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelPortalEnrollmentByProofResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelPortalEnrollmentByProofResponse) ProtoMessage() {}
+
+func (x *CancelPortalEnrollmentByProofResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_v1_pairing_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelPortalEnrollmentByProofResponse.ProtoReflect.Descriptor instead.
+func (*CancelPortalEnrollmentByProofResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_v1_pairing_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *CancelPortalEnrollmentByProofResponse) GetState() PortalEnrollmentState {
+	if x != nil {
+		return x.State
+	}
+	return PortalEnrollmentState_PORTAL_ENROLLMENT_STATE_UNSPECIFIED
+}
+
 var File_memoh_workspace_v1_pairing_proto protoreflect.FileDescriptor
 
 const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
@@ -1107,14 +2599,15 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x04 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eworkspace_name\x18\x05 \x01(\tR\rworkspaceName\x12H\n" +
 	"\vowner_scope\x18\x06 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
-	"ownerScope\"\xb5\x01\n" +
+	"ownerScope\"\xe3\x01\n" +
 	" RedeemWorkspaceEnrollmentRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\tR\x05token\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12H\n" +
 	"\vowner_scope\x18\x03 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
 	"ownerScope\x12\x1d\n" +
 	"\n" +
-	"attempt_id\x18\x04 \x01(\tR\tattemptId\"\xf3\x01\n" +
+	"attempt_id\x18\x04 \x01(\tR\tattemptId\x12,\n" +
+	"\x12expected_tenant_id\x18\x05 \x01(\tR\x10expectedTenantId\"\xf3\x01\n" +
 	"!RedeemWorkspaceEnrollmentResponse\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eworkspace_name\x18\x02 \x01(\tR\rworkspaceName\x12\x1b\n" +
@@ -1165,13 +2658,173 @@ const file_memoh_workspace_v1_pairing_proto_rawDesc = "" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x124\n" +
 	"\x16expected_credential_id\x18\x02 \x01(\tR\x14expectedCredentialId\"@\n" +
 	"$RevokeWorkspaceNativeBindingResponse\x12\x18\n" +
-	"\arevoked\x18\x01 \x01(\bR\arevoked*\xa1\x01\n" +
+	"\arevoked\x18\x01 \x01(\bR\arevoked\"\xa6\x01\n" +
+	"\x1dCreatePortalEnrollmentRequest\x12!\n" +
+	"\fdisplay_name\x18\x01 \x01(\tR\vdisplayName\x12H\n" +
+	"\vowner_scope\x18\x02 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12\x18\n" +
+	"\aworkdir\x18\x03 \x01(\tR\aworkdir\"\xa2\x01\n" +
+	"\x13PortalInstallTarget\x12\x19\n" +
+	"\bbase_url\x18\x01 \x01(\tR\abaseUrl\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\x12(\n" +
+	"\x10posix_script_sha\x18\x03 \x01(\tR\x0eposixScriptSha\x12,\n" +
+	"\x12windows_script_sha\x18\x04 \x01(\tR\x10windowsScriptSha\"\x9b\x03\n" +
+	"\x1eCreatePortalEnrollmentResponse\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12#\n" +
+	"\rcommand_posix\x18\x03 \x01(\tR\fcommandPosix\x12-\n" +
+	"\x12command_powershell\x18\x04 \x01(\tR\x11commandPowershell\x12N\n" +
+	"\x0einstall_target\x18\x05 \x01(\v2'.memoh.workspace.v1.PortalInstallTargetR\rinstallTarget\x12J\n" +
+	"\x13exchange_expires_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\x11exchangeExpiresAt\x12)\n" +
+	"\x10protocol_version\x18\a \x01(\tR\x0fprotocolVersion\x12#\n" +
+	"\rscope_version\x18\b \x01(\tR\fscopeVersion\"\x95\t\n" +
+	"\x1aPortalEnrollmentProjection\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12?\n" +
+	"\x05state\x18\x02 \x01(\x0e2).memoh.workspace.v1.PortalEnrollmentStateR\x05state\x12\x1a\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x04 \x01(\tR\tattemptId\x122\n" +
+	"\x15reserved_workspace_id\x18\x05 \x01(\tR\x13reservedWorkspaceId\x12!\n" +
+	"\fworkspace_id\x18\x06 \x01(\tR\vworkspaceId\x12H\n" +
+	"\vowner_scope\x18\a \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12H\n" +
+	"\fsession_mode\x18\b \x01(\x0e2%.memoh.workspace.v1.PortalSessionModeR\vsessionMode\x129\n" +
+	"\x18verification_fingerprint\x18\t \x01(\tR\x17verificationFingerprint\x12\x1a\n" +
+	"\bhostname\x18\n" +
+	" \x01(\tR\bhostname\x12\x1f\n" +
+	"\vdevice_name\x18\v \x01(\tR\n" +
+	"deviceName\x12\x1a\n" +
+	"\bplatform\x18\f \x01(\tR\bplatform\x12\x12\n" +
+	"\x04arch\x18\r \x01(\tR\x04arch\x12\x18\n" +
+	"\aworkdir\x18\x0e \x01(\tR\aworkdir\x12%\n" +
+	"\x0eclient_version\x18\x0f \x01(\tR\rclientVersion\x124\n" +
+	"\x16workspace_display_name\x18\x10 \x01(\tR\x14workspaceDisplayName\x12+\n" +
+	"\x11initiator_display\x18\x11 \x01(\tR\x10initiatorDisplay\x12\x1b\n" +
+	"\ttenant_id\x18\x12 \x01(\tR\btenantId\x12\x1f\n" +
+	"\vtenant_name\x18\x13 \x01(\tR\n" +
+	"tenantName\x129\n" +
+	"\x19expected_old_workspace_id\x18\x14 \x01(\tR\x16expectedOldWorkspaceId\x12J\n" +
+	"\x13exchange_expires_at\x18\x15 \x01(\v2\x1a.google.protobuf.TimestampR\x11exchangeExpiresAt\x12J\n" +
+	"\x13approval_expires_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\x11approvalExpiresAt\x12D\n" +
+	"\x10claim_expires_at\x18\x17 \x01(\v2\x1a.google.protobuf.TimestampR\x0eclaimExpiresAt\x12H\n" +
+	"\x12confirm_expires_at\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\x10confirmExpiresAt\"A\n" +
+	"\x1aGetPortalEnrollmentRequest\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\"m\n" +
+	"\x1bGetPortalEnrollmentResponse\x12N\n" +
+	"\n" +
+	"projection\x18\x01 \x01(\v2..memoh.workspace.v1.PortalEnrollmentProjectionR\n" +
+	"projection\"\xc7\x02\n" +
+	"\x1dDecidePortalEnrollmentRequest\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\x122\n" +
+	"\x15reserved_workspace_id\x18\x03 \x01(\tR\x13reservedWorkspaceId\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12\x1a\n" +
+	"\brevision\x18\x05 \x01(\x03R\brevision\x12H\n" +
+	"\bdecision\x18\x06 \x01(\x0e2,.memoh.workspace.v1.PortalEnrollmentDecisionR\bdecision\"p\n" +
+	"\x1eDecidePortalEnrollmentResponse\x12N\n" +
+	"\n" +
+	"projection\x18\x01 \x01(\v2..memoh.workspace.v1.PortalEnrollmentProjectionR\n" +
+	"projection\"D\n" +
+	"\x1dCancelPortalEnrollmentRequest\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\"p\n" +
+	"\x1eCancelPortalEnrollmentResponse\x12N\n" +
+	"\n" +
+	"projection\x18\x01 \x01(\v2..memoh.workspace.v1.PortalEnrollmentProjectionR\n" +
+	"projection\"\x8f\a\n" +
+	"\x1dRedeemPortalEnrollmentRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x02 \x01(\tR\tattemptId\x12%\n" +
+	"\x0ecode_challenge\x18\x03 \x01(\tR\rcodeChallenge\x12*\n" +
+	"\x11poll_proof_sha256\x18\x04 \x01(\fR\x0fpollProofSha256\x12H\n" +
+	"\vowner_scope\x18\x05 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12\x1a\n" +
+	"\bhostname\x18\x06 \x01(\tR\bhostname\x12\x1f\n" +
+	"\vdevice_name\x18\a \x01(\tR\n" +
+	"deviceName\x12%\n" +
+	"\x0eworkspace_name\x18\b \x01(\tR\rworkspaceName\x12\x18\n" +
+	"\aworkdir\x18\t \x01(\tR\aworkdir\x12\x1a\n" +
+	"\bplatform\x18\n" +
+	" \x01(\tR\bplatform\x12\x12\n" +
+	"\x04arch\x18\v \x01(\tR\x04arch\x12%\n" +
+	"\x0eclient_version\x18\f \x01(\tR\rclientVersion\x12H\n" +
+	"\fsession_mode\x18\r \x01(\x0e2%.memoh.workspace.v1.PortalSessionModeR\vsessionMode\x129\n" +
+	"\x19expected_reuse_session_id\x18\x0e \x01(\tR\x16expectedReuseSessionId\x129\n" +
+	"\x19expected_old_workspace_id\x18\x0f \x01(\tR\x16expectedOldWorkspaceId\x12;\n" +
+	"\x1aexpected_old_credential_id\x18\x10 \x01(\tR\x17expectedOldCredentialId\x12D\n" +
+	"\x1cexpected_old_access_revision\x18\x11 \x01(\x03H\x00R\x19expectedOldAccessRevision\x88\x01\x01\x12C\n" +
+	"\x1bexpected_context_generation\x18\x12 \x01(\x03H\x01R\x19expectedContextGeneration\x88\x01\x01B\x1f\n" +
+	"\x1d_expected_old_access_revisionB\x1e\n" +
+	"\x1c_expected_context_generation\"\xe5\x03\n" +
+	"\x1eRedeemPortalEnrollmentResponse\x12#\n" +
+	"\renrollment_id\x18\x01 \x01(\tR\fenrollmentId\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x122\n" +
+	"\x15reserved_workspace_id\x18\x03 \x01(\tR\x13reservedWorkspaceId\x12H\n" +
+	"\vowner_scope\x18\x04 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12H\n" +
+	"\fsession_mode\x18\x05 \x01(\x0e2%.memoh.workspace.v1.PortalSessionModeR\vsessionMode\x129\n" +
+	"\x18verification_fingerprint\x18\x06 \x01(\tR\x17verificationFingerprint\x12J\n" +
+	"\x13approval_expires_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\x11approvalExpiresAt\x122\n" +
+	"\x15poll_interval_seconds\x18\b \x01(\x05R\x13pollIntervalSeconds\"b\n" +
+	"\"GetPortalEnrollmentProgressRequest\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x1d\n" +
+	"\n" +
+	"poll_proof\x18\x02 \x01(\tR\tpollProof\"\xf1\x04\n" +
+	"#GetPortalEnrollmentProgressResponse\x12?\n" +
+	"\x05state\x18\x01 \x01(\x0e2).memoh.workspace.v1.PortalEnrollmentStateR\x05state\x12#\n" +
+	"\renrollment_id\x18\x02 \x01(\tR\fenrollmentId\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x122\n" +
+	"\x15reserved_workspace_id\x18\x04 \x01(\tR\x13reservedWorkspaceId\x12H\n" +
+	"\vowner_scope\x18\x05 \x01(\x0e2'.memoh.workspace.v1.WorkspaceOwnerScopeR\n" +
+	"ownerScope\x12H\n" +
+	"\fsession_mode\x18\x06 \x01(\x0e2%.memoh.workspace.v1.PortalSessionModeR\vsessionMode\x129\n" +
+	"\x18verification_fingerprint\x18\a \x01(\tR\x17verificationFingerprint\x12J\n" +
+	"\x13approval_expires_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\x11approvalExpiresAt\x12D\n" +
+	"\x10claim_expires_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\x0eclaimExpiresAt\x122\n" +
+	"\x15poll_interval_seconds\x18\n" +
+	" \x01(\x05R\x13pollIntervalSeconds\"d\n" +
+	"$CancelPortalEnrollmentByProofRequest\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12\x1d\n" +
+	"\n" +
+	"poll_proof\x18\x02 \x01(\tR\tpollProof\"h\n" +
+	"%CancelPortalEnrollmentByProofResponse\x12?\n" +
+	"\x05state\x18\x01 \x01(\x0e2).memoh.workspace.v1.PortalEnrollmentStateR\x05state*\xa1\x01\n" +
 	"\x12ConnectTokenStatus\x12$\n" +
 	" CONNECT_TOKEN_STATUS_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cCONNECT_TOKEN_STATUS_PENDING\x10\x01\x12!\n" +
 	"\x1dCONNECT_TOKEN_STATUS_REDEEMED\x10\x02\x12 \n" +
-	"\x1cCONNECT_TOKEN_STATUS_EXPIRED\x10\x032\x86\x05\n" +
-	"\x17WorkspacePairingService\x12\x8e\x01\n" +
+	"\x1cCONNECT_TOKEN_STATUS_EXPIRED\x10\x03*\xa6\x03\n" +
+	"\x15PortalEnrollmentState\x12'\n" +
+	"#PORTAL_ENROLLMENT_STATE_UNSPECIFIED\x10\x00\x12\"\n" +
+	"\x1ePORTAL_ENROLLMENT_STATE_ISSUED\x10\x01\x12-\n" +
+	")PORTAL_ENROLLMENT_STATE_AWAITING_APPROVAL\x10\x02\x12$\n" +
+	" PORTAL_ENROLLMENT_STATE_APPROVED\x10\x03\x12)\n" +
+	"%PORTAL_ENROLLMENT_STATE_CLAIMED_BOUND\x10\x04\x12$\n" +
+	" PORTAL_ENROLLMENT_STATE_COMPLETE\x10\x05\x12\"\n" +
+	"\x1ePORTAL_ENROLLMENT_STATE_DENIED\x10\x06\x12$\n" +
+	" PORTAL_ENROLLMENT_STATE_CANCELED\x10\a\x12#\n" +
+	"\x1fPORTAL_ENROLLMENT_STATE_EXPIRED\x10\b\x12+\n" +
+	"'PORTAL_ENROLLMENT_STATE_CONFIRM_EXPIRED\x10\t*\x84\x01\n" +
+	"\x11PortalSessionMode\x12#\n" +
+	"\x1fPORTAL_SESSION_MODE_UNSPECIFIED\x10\x00\x12#\n" +
+	"\x1fPORTAL_SESSION_MODE_NEW_SESSION\x10\x01\x12%\n" +
+	"!PORTAL_SESSION_MODE_REUSE_SESSION\x10\x02*\x93\x01\n" +
+	"\x18PortalEnrollmentDecision\x12*\n" +
+	"&PORTAL_ENROLLMENT_DECISION_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"PORTAL_ENROLLMENT_DECISION_APPROVE\x10\x01\x12#\n" +
+	"\x1fPORTAL_ENROLLMENT_DECISION_DENY\x10\x022\xae\r\n" +
+	"\x17WorkspacePairingService\x12\x98\x01\n" +
+	"\x16CreatePortalEnrollment\x121.memoh.workspace.v1.CreatePortalEnrollmentRequest\x1a2.memoh.workspace.v1.CreatePortalEnrollmentResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x92\x01\n" +
+	"\x13GetPortalEnrollment\x12..memoh.workspace.v1.GetPortalEnrollmentRequest\x1a/.memoh.workspace.v1.GetPortalEnrollmentResponse\"\x1a\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x90\x02\x01\x12\x98\x01\n" +
+	"\x16DecidePortalEnrollment\x121.memoh.workspace.v1.DecidePortalEnrollmentRequest\x1a2.memoh.workspace.v1.DecidePortalEnrollmentResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x98\x01\n" +
+	"\x16CancelPortalEnrollment\x121.memoh.workspace.v1.CancelPortalEnrollmentRequest\x1a2.memoh.workspace.v1.CancelPortalEnrollmentResponse\"\x17\x8a\xb5\x18\x13\b\x02\x10\x02\"\rworkspace:use\x12\x87\x01\n" +
+	"\x16RedeemPortalEnrollment\x121.memoh.workspace.v1.RedeemPortalEnrollmentRequest\x1a2.memoh.workspace.v1.RedeemPortalEnrollmentResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x96\x01\n" +
+	"\x1bGetPortalEnrollmentProgress\x126.memoh.workspace.v1.GetPortalEnrollmentProgressRequest\x1a7.memoh.workspace.v1.GetPortalEnrollmentProgressResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x9c\x01\n" +
+	"\x1dCancelPortalEnrollmentByProof\x128.memoh.workspace.v1.CancelPortalEnrollmentByProofRequest\x1a9.memoh.workspace.v1.CancelPortalEnrollmentByProofResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\x8e\x01\n" +
 	"\x12CreateConnectToken\x12-.memoh.workspace.v1.CreateConnectTokenRequest\x1a..memoh.workspace.v1.CreateConnectTokenResponse\"\x19\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x12\x8b\x01\n" +
 	"\x10GetConnectStatus\x12+.memoh.workspace.v1.GetConnectStatusRequest\x1a,.memoh.workspace.v1.GetConnectStatusResponse\"\x1c\x8a\xb5\x18\x15\b\x02\x10\x02\x18\x01\"\rworkspace:use\x90\x02\x01\x12\x90\x01\n" +
 	"\x19RedeemWorkspaceEnrollment\x124.memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest\x1a5.memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse\"\x06\x8a\xb5\x18\x02\b\x01\x12\xb0\x01\n" +
@@ -1193,59 +2846,118 @@ func file_memoh_workspace_v1_pairing_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_v1_pairing_proto_rawDescData
 }
 
-var file_memoh_workspace_v1_pairing_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_memoh_workspace_v1_pairing_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_memoh_workspace_v1_pairing_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_memoh_workspace_v1_pairing_proto_goTypes = []any{
 	(ConnectTokenStatus)(0),                       // 0: memoh.workspace.v1.ConnectTokenStatus
-	(*CreateConnectTokenRequest)(nil),             // 1: memoh.workspace.v1.CreateConnectTokenRequest
-	(*CreateConnectTokenResponse)(nil),            // 2: memoh.workspace.v1.CreateConnectTokenResponse
-	(*GetConnectStatusRequest)(nil),               // 3: memoh.workspace.v1.GetConnectStatusRequest
-	(*GetConnectStatusResponse)(nil),              // 4: memoh.workspace.v1.GetConnectStatusResponse
-	(*RedeemWorkspaceEnrollmentRequest)(nil),      // 5: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
-	(*RedeemWorkspaceEnrollmentResponse)(nil),     // 6: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
-	(*GetWorkspaceEnrollmentReceiptRequest)(nil),  // 7: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
-	(*GetWorkspaceEnrollmentReceiptResponse)(nil), // 8: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
-	(*BindWorkspaceNativeSessionRequest)(nil),     // 9: memoh.workspace.v1.BindWorkspaceNativeSessionRequest
-	(*BindWorkspaceNativeSessionResponse)(nil),    // 10: memoh.workspace.v1.BindWorkspaceNativeSessionResponse
-	(*GetWorkspaceNativeBindingRequest)(nil),      // 11: memoh.workspace.v1.GetWorkspaceNativeBindingRequest
-	(*GetWorkspaceNativeBindingResponse)(nil),     // 12: memoh.workspace.v1.GetWorkspaceNativeBindingResponse
-	(*RevokeWorkspaceNativeBindingRequest)(nil),   // 13: memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
-	(*RevokeWorkspaceNativeBindingResponse)(nil),  // 14: memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
-	(WorkspaceOwnerScope)(0),                      // 15: memoh.workspace.v1.WorkspaceOwnerScope
-	(*timestamppb.Timestamp)(nil),                 // 16: google.protobuf.Timestamp
+	(PortalEnrollmentState)(0),                    // 1: memoh.workspace.v1.PortalEnrollmentState
+	(PortalSessionMode)(0),                        // 2: memoh.workspace.v1.PortalSessionMode
+	(PortalEnrollmentDecision)(0),                 // 3: memoh.workspace.v1.PortalEnrollmentDecision
+	(*CreateConnectTokenRequest)(nil),             // 4: memoh.workspace.v1.CreateConnectTokenRequest
+	(*CreateConnectTokenResponse)(nil),            // 5: memoh.workspace.v1.CreateConnectTokenResponse
+	(*GetConnectStatusRequest)(nil),               // 6: memoh.workspace.v1.GetConnectStatusRequest
+	(*GetConnectStatusResponse)(nil),              // 7: memoh.workspace.v1.GetConnectStatusResponse
+	(*RedeemWorkspaceEnrollmentRequest)(nil),      // 8: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
+	(*RedeemWorkspaceEnrollmentResponse)(nil),     // 9: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
+	(*GetWorkspaceEnrollmentReceiptRequest)(nil),  // 10: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
+	(*GetWorkspaceEnrollmentReceiptResponse)(nil), // 11: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
+	(*BindWorkspaceNativeSessionRequest)(nil),     // 12: memoh.workspace.v1.BindWorkspaceNativeSessionRequest
+	(*BindWorkspaceNativeSessionResponse)(nil),    // 13: memoh.workspace.v1.BindWorkspaceNativeSessionResponse
+	(*GetWorkspaceNativeBindingRequest)(nil),      // 14: memoh.workspace.v1.GetWorkspaceNativeBindingRequest
+	(*GetWorkspaceNativeBindingResponse)(nil),     // 15: memoh.workspace.v1.GetWorkspaceNativeBindingResponse
+	(*RevokeWorkspaceNativeBindingRequest)(nil),   // 16: memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
+	(*RevokeWorkspaceNativeBindingResponse)(nil),  // 17: memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
+	(*CreatePortalEnrollmentRequest)(nil),         // 18: memoh.workspace.v1.CreatePortalEnrollmentRequest
+	(*PortalInstallTarget)(nil),                   // 19: memoh.workspace.v1.PortalInstallTarget
+	(*CreatePortalEnrollmentResponse)(nil),        // 20: memoh.workspace.v1.CreatePortalEnrollmentResponse
+	(*PortalEnrollmentProjection)(nil),            // 21: memoh.workspace.v1.PortalEnrollmentProjection
+	(*GetPortalEnrollmentRequest)(nil),            // 22: memoh.workspace.v1.GetPortalEnrollmentRequest
+	(*GetPortalEnrollmentResponse)(nil),           // 23: memoh.workspace.v1.GetPortalEnrollmentResponse
+	(*DecidePortalEnrollmentRequest)(nil),         // 24: memoh.workspace.v1.DecidePortalEnrollmentRequest
+	(*DecidePortalEnrollmentResponse)(nil),        // 25: memoh.workspace.v1.DecidePortalEnrollmentResponse
+	(*CancelPortalEnrollmentRequest)(nil),         // 26: memoh.workspace.v1.CancelPortalEnrollmentRequest
+	(*CancelPortalEnrollmentResponse)(nil),        // 27: memoh.workspace.v1.CancelPortalEnrollmentResponse
+	(*RedeemPortalEnrollmentRequest)(nil),         // 28: memoh.workspace.v1.RedeemPortalEnrollmentRequest
+	(*RedeemPortalEnrollmentResponse)(nil),        // 29: memoh.workspace.v1.RedeemPortalEnrollmentResponse
+	(*GetPortalEnrollmentProgressRequest)(nil),    // 30: memoh.workspace.v1.GetPortalEnrollmentProgressRequest
+	(*GetPortalEnrollmentProgressResponse)(nil),   // 31: memoh.workspace.v1.GetPortalEnrollmentProgressResponse
+	(*CancelPortalEnrollmentByProofRequest)(nil),  // 32: memoh.workspace.v1.CancelPortalEnrollmentByProofRequest
+	(*CancelPortalEnrollmentByProofResponse)(nil), // 33: memoh.workspace.v1.CancelPortalEnrollmentByProofResponse
+	(WorkspaceOwnerScope)(0),                      // 34: memoh.workspace.v1.WorkspaceOwnerScope
+	(*timestamppb.Timestamp)(nil),                 // 35: google.protobuf.Timestamp
 }
 var file_memoh_workspace_v1_pairing_proto_depIdxs = []int32{
-	15, // 0: memoh.workspace.v1.CreateConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	16, // 1: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
-	15, // 2: memoh.workspace.v1.CreateConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 0: memoh.workspace.v1.CreateConnectTokenRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	35, // 1: memoh.workspace.v1.CreateConnectTokenResponse.expires_at:type_name -> google.protobuf.Timestamp
+	34, // 2: memoh.workspace.v1.CreateConnectTokenResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
 	0,  // 3: memoh.workspace.v1.GetConnectStatusResponse.status:type_name -> memoh.workspace.v1.ConnectTokenStatus
-	16, // 4: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
-	15, // 5: memoh.workspace.v1.GetConnectStatusResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	15, // 6: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	15, // 7: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	15, // 8: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	15, // 9: memoh.workspace.v1.BindWorkspaceNativeSessionRequest.expected_owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	16, // 10: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.created_at:type_name -> google.protobuf.Timestamp
-	15, // 11: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
-	1,  // 12: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
-	3,  // 13: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
-	5,  // 14: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:input_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
-	7,  // 15: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:input_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
-	9,  // 16: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:input_type -> memoh.workspace.v1.BindWorkspaceNativeSessionRequest
-	11, // 17: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:input_type -> memoh.workspace.v1.GetWorkspaceNativeBindingRequest
-	13, // 18: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:input_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
-	2,  // 19: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
-	4,  // 20: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
-	6,  // 21: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:output_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
-	8,  // 22: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:output_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
-	10, // 23: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:output_type -> memoh.workspace.v1.BindWorkspaceNativeSessionResponse
-	12, // 24: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:output_type -> memoh.workspace.v1.GetWorkspaceNativeBindingResponse
-	14, // 25: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:output_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
-	19, // [19:26] is the sub-list for method output_type
-	12, // [12:19] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	35, // 4: memoh.workspace.v1.GetConnectStatusResponse.expires_at:type_name -> google.protobuf.Timestamp
+	34, // 5: memoh.workspace.v1.GetConnectStatusResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 6: memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 7: memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 8: memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 9: memoh.workspace.v1.BindWorkspaceNativeSessionRequest.expected_owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	35, // 10: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.created_at:type_name -> google.protobuf.Timestamp
+	34, // 11: memoh.workspace.v1.GetWorkspaceNativeBindingResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	34, // 12: memoh.workspace.v1.CreatePortalEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	19, // 13: memoh.workspace.v1.CreatePortalEnrollmentResponse.install_target:type_name -> memoh.workspace.v1.PortalInstallTarget
+	35, // 14: memoh.workspace.v1.CreatePortalEnrollmentResponse.exchange_expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 15: memoh.workspace.v1.PortalEnrollmentProjection.state:type_name -> memoh.workspace.v1.PortalEnrollmentState
+	34, // 16: memoh.workspace.v1.PortalEnrollmentProjection.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	2,  // 17: memoh.workspace.v1.PortalEnrollmentProjection.session_mode:type_name -> memoh.workspace.v1.PortalSessionMode
+	35, // 18: memoh.workspace.v1.PortalEnrollmentProjection.exchange_expires_at:type_name -> google.protobuf.Timestamp
+	35, // 19: memoh.workspace.v1.PortalEnrollmentProjection.approval_expires_at:type_name -> google.protobuf.Timestamp
+	35, // 20: memoh.workspace.v1.PortalEnrollmentProjection.claim_expires_at:type_name -> google.protobuf.Timestamp
+	35, // 21: memoh.workspace.v1.PortalEnrollmentProjection.confirm_expires_at:type_name -> google.protobuf.Timestamp
+	21, // 22: memoh.workspace.v1.GetPortalEnrollmentResponse.projection:type_name -> memoh.workspace.v1.PortalEnrollmentProjection
+	34, // 23: memoh.workspace.v1.DecidePortalEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	3,  // 24: memoh.workspace.v1.DecidePortalEnrollmentRequest.decision:type_name -> memoh.workspace.v1.PortalEnrollmentDecision
+	21, // 25: memoh.workspace.v1.DecidePortalEnrollmentResponse.projection:type_name -> memoh.workspace.v1.PortalEnrollmentProjection
+	21, // 26: memoh.workspace.v1.CancelPortalEnrollmentResponse.projection:type_name -> memoh.workspace.v1.PortalEnrollmentProjection
+	34, // 27: memoh.workspace.v1.RedeemPortalEnrollmentRequest.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	2,  // 28: memoh.workspace.v1.RedeemPortalEnrollmentRequest.session_mode:type_name -> memoh.workspace.v1.PortalSessionMode
+	34, // 29: memoh.workspace.v1.RedeemPortalEnrollmentResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	2,  // 30: memoh.workspace.v1.RedeemPortalEnrollmentResponse.session_mode:type_name -> memoh.workspace.v1.PortalSessionMode
+	35, // 31: memoh.workspace.v1.RedeemPortalEnrollmentResponse.approval_expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 32: memoh.workspace.v1.GetPortalEnrollmentProgressResponse.state:type_name -> memoh.workspace.v1.PortalEnrollmentState
+	34, // 33: memoh.workspace.v1.GetPortalEnrollmentProgressResponse.owner_scope:type_name -> memoh.workspace.v1.WorkspaceOwnerScope
+	2,  // 34: memoh.workspace.v1.GetPortalEnrollmentProgressResponse.session_mode:type_name -> memoh.workspace.v1.PortalSessionMode
+	35, // 35: memoh.workspace.v1.GetPortalEnrollmentProgressResponse.approval_expires_at:type_name -> google.protobuf.Timestamp
+	35, // 36: memoh.workspace.v1.GetPortalEnrollmentProgressResponse.claim_expires_at:type_name -> google.protobuf.Timestamp
+	1,  // 37: memoh.workspace.v1.CancelPortalEnrollmentByProofResponse.state:type_name -> memoh.workspace.v1.PortalEnrollmentState
+	18, // 38: memoh.workspace.v1.WorkspacePairingService.CreatePortalEnrollment:input_type -> memoh.workspace.v1.CreatePortalEnrollmentRequest
+	22, // 39: memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollment:input_type -> memoh.workspace.v1.GetPortalEnrollmentRequest
+	24, // 40: memoh.workspace.v1.WorkspacePairingService.DecidePortalEnrollment:input_type -> memoh.workspace.v1.DecidePortalEnrollmentRequest
+	26, // 41: memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollment:input_type -> memoh.workspace.v1.CancelPortalEnrollmentRequest
+	28, // 42: memoh.workspace.v1.WorkspacePairingService.RedeemPortalEnrollment:input_type -> memoh.workspace.v1.RedeemPortalEnrollmentRequest
+	30, // 43: memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollmentProgress:input_type -> memoh.workspace.v1.GetPortalEnrollmentProgressRequest
+	32, // 44: memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollmentByProof:input_type -> memoh.workspace.v1.CancelPortalEnrollmentByProofRequest
+	4,  // 45: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:input_type -> memoh.workspace.v1.CreateConnectTokenRequest
+	6,  // 46: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:input_type -> memoh.workspace.v1.GetConnectStatusRequest
+	8,  // 47: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:input_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentRequest
+	10, // 48: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:input_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptRequest
+	12, // 49: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:input_type -> memoh.workspace.v1.BindWorkspaceNativeSessionRequest
+	14, // 50: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:input_type -> memoh.workspace.v1.GetWorkspaceNativeBindingRequest
+	16, // 51: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:input_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingRequest
+	20, // 52: memoh.workspace.v1.WorkspacePairingService.CreatePortalEnrollment:output_type -> memoh.workspace.v1.CreatePortalEnrollmentResponse
+	23, // 53: memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollment:output_type -> memoh.workspace.v1.GetPortalEnrollmentResponse
+	25, // 54: memoh.workspace.v1.WorkspacePairingService.DecidePortalEnrollment:output_type -> memoh.workspace.v1.DecidePortalEnrollmentResponse
+	27, // 55: memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollment:output_type -> memoh.workspace.v1.CancelPortalEnrollmentResponse
+	29, // 56: memoh.workspace.v1.WorkspacePairingService.RedeemPortalEnrollment:output_type -> memoh.workspace.v1.RedeemPortalEnrollmentResponse
+	31, // 57: memoh.workspace.v1.WorkspacePairingService.GetPortalEnrollmentProgress:output_type -> memoh.workspace.v1.GetPortalEnrollmentProgressResponse
+	33, // 58: memoh.workspace.v1.WorkspacePairingService.CancelPortalEnrollmentByProof:output_type -> memoh.workspace.v1.CancelPortalEnrollmentByProofResponse
+	5,  // 59: memoh.workspace.v1.WorkspacePairingService.CreateConnectToken:output_type -> memoh.workspace.v1.CreateConnectTokenResponse
+	7,  // 60: memoh.workspace.v1.WorkspacePairingService.GetConnectStatus:output_type -> memoh.workspace.v1.GetConnectStatusResponse
+	9,  // 61: memoh.workspace.v1.WorkspacePairingService.RedeemWorkspaceEnrollment:output_type -> memoh.workspace.v1.RedeemWorkspaceEnrollmentResponse
+	11, // 62: memoh.workspace.v1.WorkspacePairingService.GetWorkspaceEnrollmentReceipt:output_type -> memoh.workspace.v1.GetWorkspaceEnrollmentReceiptResponse
+	13, // 63: memoh.workspace.v1.WorkspaceNativeBindingService.BindWorkspaceNativeSession:output_type -> memoh.workspace.v1.BindWorkspaceNativeSessionResponse
+	15, // 64: memoh.workspace.v1.WorkspaceNativeBindingService.GetWorkspaceNativeBinding:output_type -> memoh.workspace.v1.GetWorkspaceNativeBindingResponse
+	17, // 65: memoh.workspace.v1.WorkspaceNativeBindingService.RevokeWorkspaceNativeBinding:output_type -> memoh.workspace.v1.RevokeWorkspaceNativeBindingResponse
+	52, // [52:66] is the sub-list for method output_type
+	38, // [38:52] is the sub-list for method input_type
+	38, // [38:38] is the sub-list for extension type_name
+	38, // [38:38] is the sub-list for extension extendee
+	0,  // [0:38] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_v1_pairing_proto_init() }
@@ -1255,13 +2967,14 @@ func file_memoh_workspace_v1_pairing_proto_init() {
 	}
 	file_memoh_workspace_v1_types_proto_init()
 	file_memoh_workspace_v1_pairing_proto_msgTypes[8].OneofWrappers = []any{}
+	file_memoh_workspace_v1_pairing_proto_msgTypes[24].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_v1_pairing_proto_rawDesc), len(file_memoh_workspace_v1_pairing_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   14,
+			NumEnums:      4,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

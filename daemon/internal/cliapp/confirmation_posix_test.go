@@ -103,65 +103,23 @@ func TestConfirmationHelperProcess(t *testing.T) {
 			os.Exit(18)
 		}
 		emitHelperResult(err, "TERMIOS_RESTORED")
-	case "confirm_default_no":
-		cp, buildErr := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{
-			Kind:          memohcli.PromptBindExisting,
-			Server:        "https://new.example.com",
-			WorkspaceID:   "wks_test_01",
-			TenantID:      "tnt_test_01",
-			CurrentUserID: "usr_test_01",
-			CurrentTeamID: "tnt_test_01",
-		})
-		if buildErr != nil {
-			emitHelperResult(buildErr, "")
+	case "confirm_reuse", "confirm_replace_then_reuse":
+		if mode == "confirm_replace_then_reuse" {
+			if err := confirmReplacement(t.Context(), summary); err != nil {
+				emitHelperResult(err, "PROMPT1")
+			}
 		}
-		accepted, err := promptControllingTerminalYesNo(t.Context(), cp)
+		accepted, err := promptControllingTerminalYesNo(t.Context(), confirmationPrompt{
+			Question:   "Reuse this account and team?",
+			DefaultYes: false,
+		})
 		if err != nil {
-			emitHelperResult(mapReplacementPromptError(err), "")
+			emitHelperResult(mapReplacementPromptError(err), "REUSE")
 		}
 		if !accepted {
-			emitHelperResult(ErrReplacementDeclined, "")
+			emitHelperResult(ErrReplacementDeclined, "REUSE_DECLINED")
 		}
-		emitHelperResult(nil, "BIND_EXISTING_ACCEPTED")
-	case "confirm_login_default_yes":
-		cp, buildErr := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{
-			Kind:        memohcli.PromptLoginAndBind,
-			Server:      "https://new.example.com",
-			WorkspaceID: "wks_test_01",
-			TenantID:    "tnt_test_01",
-		})
-		if buildErr != nil {
-			emitHelperResult(buildErr, "")
-		}
-		accepted, err := promptControllingTerminalYesNo(t.Context(), cp)
-		if err != nil {
-			emitHelperResult(mapReplacementPromptError(err), "")
-		}
-		if !accepted {
-			emitHelperResult(ErrReplacementDeclined, "")
-		}
-		emitHelperResult(nil, "LOGIN_ACCEPTED")
-	case "confirm_two_prompts_replace_then_login":
-		if err := confirmReplacement(t.Context(), summary); err != nil {
-			emitHelperResult(err, "PROMPT1")
-		}
-		cp, buildErr := buildSetupOwnerPrompt(memohcli.SetupOwnerPrompt{
-			Kind:        memohcli.PromptLoginAndBind,
-			Server:      "https://new.example.com",
-			WorkspaceID: "wks_test_01",
-			TenantID:    "tnt_test_01",
-		})
-		if buildErr != nil {
-			emitHelperResult(buildErr, "PROMPT2_BUILD")
-		}
-		accepted, err := promptControllingTerminalYesNo(t.Context(), cp)
-		if err != nil {
-			emitHelperResult(mapReplacementPromptError(err), "PROMPT2")
-		}
-		if !accepted {
-			emitHelperResult(ErrReplacementDeclined, "PROMPT2_DECLINED")
-		}
-		emitHelperResult(nil, "BOTH_ACCEPTED")
+		emitHelperResult(nil, "REUSE_ACCEPTED")
 	case "confirm_then_read_pipe":
 		err := confirmReplacement(t.Context(), summary)
 		if err != nil {
@@ -547,59 +505,62 @@ func TestConfirmationPOSIXRealPTYAndSeparateStdinPipe(t *testing.T) {
 	})
 
 	t.Run("two_consecutive_prompts_isolate_extra_newlines_and_honor_prompt_defaults", func(t *testing.T) {
-		t.Run("replace_then_login_extra_newline_does_not_auto_accept_second_prompt", func(t *testing.T) {
+		const reusePrompt = "Reuse this account and team? [y/N]: "
+		t.Run("replace_then_reuse_extra_newline_does_not_answer_second_prompt", func(t *testing.T) {
 			res := runPTYConfirmationHelper(t, ptyHelperSpec{
-				mode:     "confirm_two_prompts_replace_then_login",
+				mode:     "confirm_replace_then_reuse",
 				withCTTY: true,
 				steps: []ptyScriptStep{
 					{waitFor: confirmationPromptLine, send: []byte("y\r\n\r\n")},
 					{waitFor: "Input received before the prompt was ignored. Please answer again.", send: nil},
-					{waitFor: "Sign in and bind this workspace now? [Y/n]: ", send: []byte("n\r")},
+					{waitFor: reusePrompt, send: []byte("n\r")},
 				},
 			})
-			if res.exitCode != 21 || !strings.Contains(res.stdout, "RESULT=DECLINED:PROMPT2_DECLINED:") {
+			if res.exitCode != 21 || !strings.Contains(res.stdout, "RESULT=DECLINED:REUSE_DECLINED:") ||
+				!strings.Contains(res.ptyOut, reusePrompt+"n") {
 				t.Fatalf("second prompt should have waited and declined: exit=%d stdout=%q stderr=%q pty=%q",
 					res.exitCode, res.stdout, res.stderr, res.ptyOut)
 			}
 		})
 
-		t.Run("login_prompt_empty_enter_accepts_and_yy_corrects_to_y", func(t *testing.T) {
+		t.Run("reuse_prompt_empty_enter_declines_and_yy_corrects_to_y", func(t *testing.T) {
 			resEnter := runPTYConfirmationHelper(t, ptyHelperSpec{
-				mode:     "confirm_login_default_yes",
+				mode:     "confirm_reuse",
 				withCTTY: true,
 				steps: []ptyScriptStep{
-					{waitFor: "Sign in and bind this workspace now? [Y/n]: ", send: []byte("\r")},
+					{waitFor: reusePrompt, send: []byte("\r")},
 				},
 			})
-			if resEnter.exitCode != 0 || !strings.Contains(resEnter.stdout, "RESULT=ACCEPTED:LOGIN_ACCEPTED") {
-				t.Fatalf("login empty Enter failed: exit=%d stdout=%q pty=%q", resEnter.exitCode, resEnter.stdout, resEnter.ptyOut)
+			if resEnter.exitCode != 21 || !strings.Contains(resEnter.stdout, "RESULT=DECLINED:REUSE_DECLINED:") {
+				t.Fatalf("reuse empty Enter must decline: exit=%d stdout=%q pty=%q", resEnter.exitCode, resEnter.stdout, resEnter.ptyOut)
 			}
 
 			resRetry := runPTYConfirmationHelper(t, ptyHelperSpec{
-				mode:     "confirm_login_default_yes",
+				mode:     "confirm_reuse",
 				withCTTY: true,
 				steps: []ptyScriptStep{
-					{waitFor: "Sign in and bind this workspace now? [Y/n]: ", send: []byte("yy\r")},
+					{waitFor: reusePrompt, send: []byte("yy\r")},
 					{waitFor: "Please enter y or n and press Enter.", send: nil},
-					{waitFor: "Sign in and bind this workspace now? [Y/n]: ", send: []byte("y")},
+					{waitFor: reusePrompt, send: []byte("y")},
 					{waitFor: "y", send: []byte("\r")},
 				},
 			})
-			if resRetry.exitCode != 0 || !strings.Contains(resRetry.stdout, "RESULT=ACCEPTED:LOGIN_ACCEPTED") {
-				t.Fatalf("login yy retry failed: exit=%d stdout=%q pty=%q", resRetry.exitCode, resRetry.stdout, resRetry.ptyOut)
+			if resRetry.exitCode != 0 || !strings.Contains(resRetry.stdout, "RESULT=ACCEPTED:REUSE_ACCEPTED") {
+				t.Fatalf("reuse yy retry failed: exit=%d stdout=%q pty=%q", resRetry.exitCode, resRetry.stdout, resRetry.ptyOut)
 			}
 		})
 
-		t.Run("bind_existing_default_no_empty_enter_declines", func(t *testing.T) {
+		t.Run("empty_enter_accepts_replacement_but_declines_reuse", func(t *testing.T) {
 			res := runPTYConfirmationHelper(t, ptyHelperSpec{
-				mode:     "confirm_default_no",
+				mode:     "confirm_replace_then_reuse",
 				withCTTY: true,
 				steps: []ptyScriptStep{
-					{waitFor: "Bind this workspace to the current personal session? [y/N]: ", send: []byte("\r")},
+					{waitFor: confirmationPromptLine, send: []byte("\r")},
+					{waitFor: reusePrompt, send: []byte("\r")},
 				},
 			})
-			if res.exitCode != 21 || !strings.Contains(res.stdout, "RESULT=DECLINED:") {
-				t.Fatalf("bind_existing empty Enter must decline: exit=%d stdout=%q pty=%q", res.exitCode, res.stdout, res.ptyOut)
+			if res.exitCode != 21 || !strings.Contains(res.stdout, "RESULT=DECLINED:REUSE_DECLINED:") {
+				t.Fatalf("second Enter must decline reuse: exit=%d stdout=%q pty=%q", res.exitCode, res.stdout, res.ptyOut)
 			}
 		})
 	})

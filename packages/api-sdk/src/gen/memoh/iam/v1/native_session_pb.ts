@@ -9,13 +9,15 @@ import { file_google_protobuf_timestamp } from "@bufbuild/protobuf/wkt";
 import { file_memoh_common_v1_options } from "../../common/v1/options_pb.js";
 import type { TenantMembership } from "./types_pb.js";
 import { file_memoh_iam_v1_types } from "./types_pb.js";
+import type { WorkspaceOwnerScope } from "../../workspace/v1/types_pb.js";
+import { file_memoh_workspace_v1_types } from "../../workspace/v1/types_pb.js";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file memoh/iam/v1/native_session.proto.
  */
 export const file_memoh_iam_v1_native_session: GenFile = /*@__PURE__*/
-  fileDesc("CiFtZW1vaC9pYW0vdjEvbmF0aXZlX3Nlc3Npb24ucHJvdG8SDG1lbW9oLmlhbS52MSJKChdTdGFydE5hdGl2ZUxvZ2luUmVxdWVzdBITCgtjbGllbnRfbmFtZRgBIAEoCRIaChJ2ZXJpZmllcl9jaGFsbGVuZ2UYAiABKAkitQEKGFN0YXJ0TmF0aXZlTG9naW5SZXNwb25zZRITCgtkZXZpY2VfY29kZRgBIAEoCRIRCgl1c2VyX2NvZGUYAiABKAkSGAoQdmVyaWZpY2F0aW9uX3VyaRgDIAEoCRIhChl2ZXJpZmljYXRpb25fdXJpX2NvbXBsZXRlGAQgASgJEhgKEGludGVydmFsX3NlY29uZHMYBSABKAUSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAYgASgFIi4KGUluc3BlY3ROYXRpdmVMb2dpblJlcXVlc3QSEQoJdXNlcl9jb2RlGAEgASgJIoYCChpJbnNwZWN0TmF0aXZlTG9naW5SZXNwb25zZRITCgtjbGllbnRfbmFtZRgBIAEoCRIuCgpleHBpcmVzX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3Cg9hdmFpbGFibGVfdGVhbXMYAyADKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBI0CgxjdXJyZW50X3RlYW0YBCABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBIYChBjbGllbnRfaXBfbWFza2VkGAUgASgJEhoKEnVzZXJfYWdlbnRfc3VtbWFyeRgGIAEoCSJBChlBcHByb3ZlTmF0aXZlTG9naW5SZXF1ZXN0EhEKCXVzZXJfY29kZRgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkiHAoaQXBwcm92ZU5hdGl2ZUxvZ2luUmVzcG9uc2UiKwoWRGVueU5hdGl2ZUxvZ2luUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkiGQoXRGVueU5hdGl2ZUxvZ2luUmVzcG9uc2UiPwoWUG9sbE5hdGl2ZUxvZ2luUmVxdWVzdBITCgtkZXZpY2VfY29kZRgBIAEoCRIQCgh2ZXJpZmllchgCIAEoCSLnAQoXUG9sbE5hdGl2ZUxvZ2luUmVzcG9uc2USMwoGc3RhdHVzGAEgASgOMiMubWVtb2guaWFtLnYxLk5hdGl2ZUxvZ2luUG9sbFN0YXR1cxITCgtncmFudF90b2tlbhgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg8KB3VzZXJfaWQYBCABKAkSEQoJdGVuYW50X2lkGAUgASgJEhoKEmNvbnRleHRfZ2VuZXJhdGlvbhgGIAEoAxIuCgpleHBpcmVzX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKpAQoYSXNzdWVOYXRpdmVUaWNrZXRSZXF1ZXN0EjQKCGF1ZGllbmNlGAEgASgOMiIubWVtb2guaWFtLnYxLk5hdGl2ZVRpY2tldEF1ZGllbmNlEiMKG2V4cGVjdGVkX2NvbnRleHRfZ2VuZXJhdGlvbhgCIAEoAxIRCgl0ZW5hbnRfaWQYAyABKAkSHwoXd29ya3NwYWNlX2NyZWRlbnRpYWxfaWQYBCABKAkiowEKGUlzc3VlTmF0aXZlVGlja2V0UmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhEKCXRpY2tldF9pZBgCIAEoCRIRCgl0ZW5hbnRfaWQYAyABKAkSGgoSY29udGV4dF9nZW5lcmF0aW9uGAQgASgDEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlgKF1N3aXRjaE5hdGl2ZVRlYW1SZXF1ZXN0EhgKEHRhcmdldF90ZW5hbnRfaWQYASABKAkSIwobZXhwZWN0ZWRfY29udGV4dF9nZW5lcmF0aW9uGAIgASgDIkkKGFN3aXRjaE5hdGl2ZVRlYW1SZXNwb25zZRIRCgl0ZW5hbnRfaWQYASABKAkSGgoSY29udGV4dF9nZW5lcmF0aW9uGAIgASgDIjAKGlJldm9rZU5hdGl2ZVNlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkiLgobUmV2b2tlTmF0aXZlU2Vzc2lvblJlc3BvbnNlEg8KB3Jldm9rZWQYASABKAgqgQIKFU5hdGl2ZUxvZ2luUG9sbFN0YXR1cxIoCiROQVRJVkVfTE9HSU5fUE9MTF9TVEFUVVNfVU5TUEVDSUZJRUQQABIkCiBOQVRJVkVfTE9HSU5fUE9MTF9TVEFUVVNfUEVORElORxABEiYKIk5BVElWRV9MT0dJTl9QT0xMX1NUQVRVU19TTE9XX0RPV04QAhIjCh9OQVRJVkVfTE9HSU5fUE9MTF9TVEFUVVNfREVOSUVEEAMSJAogTkFUSVZFX0xPR0lOX1BPTExfU1RBVFVTX0VYUElSRUQQBBIlCiFOQVRJVkVfTE9HSU5fUE9MTF9TVEFUVVNfQVBQUk9WRUQQBSqlAQoUTmF0aXZlVGlja2V0QXVkaWVuY2USJgoiTkFUSVZFX1RJQ0tFVF9BVURJRU5DRV9VTlNQRUNJRklFRBAAEh4KGk5BVElWRV9USUNLRVRfQVVESUVOQ0VfQVBJEAESJAogTkFUSVZFX1RJQ0tFVF9BVURJRU5DRV9DT05ORUNUT1IQAhIfChtOQVRJVkVfVElDS0VUX0FVRElFTkNFX0xJTksQAzL3BwoUTmF0aXZlU2Vzc2lvblNlcnZpY2USaQoQU3RhcnROYXRpdmVMb2dpbhIlLm1lbW9oLmlhbS52MS5TdGFydE5hdGl2ZUxvZ2luUmVxdWVzdBomLm1lbW9oLmlhbS52MS5TdGFydE5hdGl2ZUxvZ2luUmVzcG9uc2UiBoq1GAIIARJ0ChJJbnNwZWN0TmF0aXZlTG9naW4SJy5tZW1vaC5pYW0udjEuSW5zcGVjdE5hdGl2ZUxvZ2luUmVxdWVzdBooLm1lbW9oLmlhbS52MS5JbnNwZWN0TmF0aXZlTG9naW5SZXNwb25zZSILkAIBirUYBAgCEAEScQoSQXBwcm92ZU5hdGl2ZUxvZ2luEicubWVtb2guaWFtLnYxLkFwcHJvdmVOYXRpdmVMb2dpblJlcXVlc3QaKC5tZW1vaC5pYW0udjEuQXBwcm92ZU5hdGl2ZUxvZ2luUmVzcG9uc2UiCIq1GAQIAhABEmgKD0RlbnlOYXRpdmVMb2dpbhIkLm1lbW9oLmlhbS52MS5EZW55TmF0aXZlTG9naW5SZXF1ZXN0GiUubWVtb2guaWFtLnYxLkRlbnlOYXRpdmVMb2dpblJlc3BvbnNlIgiKtRgECAIQARJmCg9Qb2xsTmF0aXZlTG9naW4SJC5tZW1vaC5pYW0udjEuUG9sbE5hdGl2ZUxvZ2luUmVxdWVzdBolLm1lbW9oLmlhbS52MS5Qb2xsTmF0aXZlTG9naW5SZXNwb25zZSIGirUYAggBEo0BChFJc3N1ZU5hdGl2ZVRpY2tldBImLm1lbW9oLmlhbS52MS5Jc3N1ZU5hdGl2ZVRpY2tldFJlcXVlc3QaJy5tZW1vaC5pYW0udjEuSXNzdWVOYXRpdmVUaWNrZXRSZXNwb25zZSInirUYIwgCEAEYASIZaWFtOm5hdGl2ZV9zZXNzaW9uOm1hbmFnZSgBEooBChBTd2l0Y2hOYXRpdmVUZWFtEiUubWVtb2guaWFtLnYxLlN3aXRjaE5hdGl2ZVRlYW1SZXF1ZXN0GiYubWVtb2guaWFtLnYxLlN3aXRjaE5hdGl2ZVRlYW1SZXNwb25zZSInirUYIwgCEAEYASIZaWFtOm5hdGl2ZV9zZXNzaW9uOm1hbmFnZSgBEpMBChNSZXZva2VOYXRpdmVTZXNzaW9uEigubWVtb2guaWFtLnYxLlJldm9rZU5hdGl2ZVNlc3Npb25SZXF1ZXN0GikubWVtb2guaWFtLnYxLlJldm9rZU5hdGl2ZVNlc3Npb25SZXNwb25zZSInirUYIwgCEAEYASIZaWFtOm5hdGl2ZV9zZXNzaW9uOm1hbmFnZSgBGgaKtRgCCAFCPFo6Z2l0aHViLmNvbS9mZWxpbmljcy9tZW1vaC92Mi9hcGkvZ2VuL2dvL21lbW9oL2lhbS92MTtpYW12MWIGcHJvdG8z", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types]);
+  fileDesc("CiFtZW1vaC9pYW0vdjEvbmF0aXZlX3Nlc3Npb24ucHJvdG8SDG1lbW9oLmlhbS52MSJKChdTdGFydE5hdGl2ZUxvZ2luUmVxdWVzdBITCgtjbGllbnRfbmFtZRgBIAEoCRIaChJ2ZXJpZmllcl9jaGFsbGVuZ2UYAiABKAkitQEKGFN0YXJ0TmF0aXZlTG9naW5SZXNwb25zZRITCgtkZXZpY2VfY29kZRgBIAEoCRIRCgl1c2VyX2NvZGUYAiABKAkSGAoQdmVyaWZpY2F0aW9uX3VyaRgDIAEoCRIhChl2ZXJpZmljYXRpb25fdXJpX2NvbXBsZXRlGAQgASgJEhgKEGludGVydmFsX3NlY29uZHMYBSABKAUSGgoSZXhwaXJlc19pbl9zZWNvbmRzGAYgASgFIi4KGUluc3BlY3ROYXRpdmVMb2dpblJlcXVlc3QSEQoJdXNlcl9jb2RlGAEgASgJIoYCChpJbnNwZWN0TmF0aXZlTG9naW5SZXNwb25zZRITCgtjbGllbnRfbmFtZRgBIAEoCRIuCgpleHBpcmVzX2F0GAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBI3Cg9hdmFpbGFibGVfdGVhbXMYAyADKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBI0CgxjdXJyZW50X3RlYW0YBCABKAsyHi5tZW1vaC5pYW0udjEuVGVuYW50TWVtYmVyc2hpcBIYChBjbGllbnRfaXBfbWFza2VkGAUgASgJEhoKEnVzZXJfYWdlbnRfc3VtbWFyeRgGIAEoCSJBChlBcHByb3ZlTmF0aXZlTG9naW5SZXF1ZXN0EhEKCXVzZXJfY29kZRgBIAEoCRIRCgl0ZW5hbnRfaWQYAiABKAkiHAoaQXBwcm92ZU5hdGl2ZUxvZ2luUmVzcG9uc2UiKwoWRGVueU5hdGl2ZUxvZ2luUmVxdWVzdBIRCgl1c2VyX2NvZGUYASABKAkiGQoXRGVueU5hdGl2ZUxvZ2luUmVzcG9uc2UiPwoWUG9sbE5hdGl2ZUxvZ2luUmVxdWVzdBITCgtkZXZpY2VfY29kZRgBIAEoCRIQCgh2ZXJpZmllchgCIAEoCSLnAQoXUG9sbE5hdGl2ZUxvZ2luUmVzcG9uc2USMwoGc3RhdHVzGAEgASgOMiMubWVtb2guaWFtLnYxLk5hdGl2ZUxvZ2luUG9sbFN0YXR1cxITCgtncmFudF90b2tlbhgCIAEoCRISCgpzZXNzaW9uX2lkGAMgASgJEg8KB3VzZXJfaWQYBCABKAkSEQoJdGVuYW50X2lkGAUgASgJEhoKEmNvbnRleHRfZ2VuZXJhdGlvbhgGIAEoAxIuCgpleHBpcmVzX2F0GAcgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCKpAQoYSXNzdWVOYXRpdmVUaWNrZXRSZXF1ZXN0EjQKCGF1ZGllbmNlGAEgASgOMiIubWVtb2guaWFtLnYxLk5hdGl2ZVRpY2tldEF1ZGllbmNlEiMKG2V4cGVjdGVkX2NvbnRleHRfZ2VuZXJhdGlvbhgCIAEoAxIRCgl0ZW5hbnRfaWQYAyABKAkSHwoXd29ya3NwYWNlX2NyZWRlbnRpYWxfaWQYBCABKAkiowEKGUlzc3VlTmF0aXZlVGlja2V0UmVzcG9uc2USFAoMYWNjZXNzX3Rva2VuGAEgASgJEhEKCXRpY2tldF9pZBgCIAEoCRIRCgl0ZW5hbnRfaWQYAyABKAkSGgoSY29udGV4dF9nZW5lcmF0aW9uGAQgASgDEi4KCmV4cGlyZXNfYXQYBSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wIlgKF1N3aXRjaE5hdGl2ZVRlYW1SZXF1ZXN0EhgKEHRhcmdldF90ZW5hbnRfaWQYASABKAkSIwobZXhwZWN0ZWRfY29udGV4dF9nZW5lcmF0aW9uGAIgASgDIkkKGFN3aXRjaE5hdGl2ZVRlYW1SZXNwb25zZRIRCgl0ZW5hbnRfaWQYASABKAkSGgoSY29udGV4dF9nZW5lcmF0aW9uGAIgASgDIjAKGlJldm9rZU5hdGl2ZVNlc3Npb25SZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAkiLgobUmV2b2tlTmF0aXZlU2Vzc2lvblJlc3BvbnNlEg8KB3Jldm9rZWQYASABKAgidgofQ2xhaW1Xb3Jrc3BhY2VFbnJvbGxtZW50UmVxdWVzdBIRCgl0ZW5hbnRfaWQYASABKAkSFQoNZW5yb2xsbWVudF9pZBgCIAEoCRISCgphdHRlbXB0X2lkGAMgASgJEhUKDWNvZGVfdmVyaWZpZXIYBCABKAkijgMKIENsYWltV29ya3NwYWNlRW5yb2xsbWVudFJlc3BvbnNlEhIKCnJvb3RfZ3JhbnQYASABKAkSEgoKc2Vzc2lvbl9pZBgCIAEoCRIPCgd1c2VyX2lkGAMgASgJEhEKCXRlbmFudF9pZBgEIAEoCRIaChJjb250ZXh0X2dlbmVyYXRpb24YBSABKAMSLgoKZXhwaXJlc19hdBgGIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASFAoMd29ya3NwYWNlX2lkGAcgASgJEhUKDWNyZWRlbnRpYWxfaWQYCCABKAkSFgoOd29ya3NwYWNlX25hbWUYCSABKAkSPAoLb3duZXJfc2NvcGUYCiABKA4yJy5tZW1vaC53b3Jrc3BhY2UudjEuV29ya3NwYWNlT3duZXJTY29wZRIXCg9hY2Nlc3NfcmV2aXNpb24YCyABKAMSNgoSY29uZmlybV9leHBpcmVzX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcCJ7CiRDbGFpbVdvcmtzcGFjZUVucm9sbG1lbnRSZXVzZVJlcXVlc3QSEQoJdGVuYW50X2lkGAEgASgJEhUKDWVucm9sbG1lbnRfaWQYAiABKAkSEgoKYXR0ZW1wdF9pZBgDIAEoCRIVCg1jb2RlX3ZlcmlmaWVyGAQgASgJIs8CCiVDbGFpbVdvcmtzcGFjZUVucm9sbG1lbnRSZXVzZVJlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIRCgl0ZW5hbnRfaWQYAyABKAkSGgoSY29udGV4dF9nZW5lcmF0aW9uGAQgASgDEhQKDHdvcmtzcGFjZV9pZBgFIAEoCRIVCg1jcmVkZW50aWFsX2lkGAYgASgJEhYKDndvcmtzcGFjZV9uYW1lGAcgASgJEjwKC293bmVyX3Njb3BlGAggASgOMicubWVtb2gud29ya3NwYWNlLnYxLldvcmtzcGFjZU93bmVyU2NvcGUSFwoPYWNjZXNzX3JldmlzaW9uGAkgASgDEjYKEmNvbmZpcm1fZXhwaXJlc19hdBgKIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAiaAoiQ29tcGxldGVXb3Jrc3BhY2VFbnJvbGxtZW50UmVxdWVzdBIVCg1lbnJvbGxtZW50X2lkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIVCg1jcmVkZW50aWFsX2lkGAMgASgJImoKI0NvbXBsZXRlV29ya3NwYWNlRW5yb2xsbWVudFJlc3BvbnNlEhEKCWNvbXBsZXRlZBgBIAEoCBIwCgxjb21wbGV0ZWRfYXQYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKoECChVOYXRpdmVMb2dpblBvbGxTdGF0dXMSKAokTkFUSVZFX0xPR0lOX1BPTExfU1RBVFVTX1VOU1BFQ0lGSUVEEAASJAogTkFUSVZFX0xPR0lOX1BPTExfU1RBVFVTX1BFTkRJTkcQARImCiJOQVRJVkVfTE9HSU5fUE9MTF9TVEFUVVNfU0xPV19ET1dOEAISIwofTkFUSVZFX0xPR0lOX1BPTExfU1RBVFVTX0RFTklFRBADEiQKIE5BVElWRV9MT0dJTl9QT0xMX1NUQVRVU19FWFBJUkVEEAQSJQohTkFUSVZFX0xPR0lOX1BPTExfU1RBVFVTX0FQUFJPVkVEEAUqpQEKFE5hdGl2ZVRpY2tldEF1ZGllbmNlEiYKIk5BVElWRV9USUNLRVRfQVVESUVOQ0VfVU5TUEVDSUZJRUQQABIeChpOQVRJVkVfVElDS0VUX0FVRElFTkNFX0FQSRABEiQKIE5BVElWRV9USUNLRVRfQVVESUVOQ0VfQ09OTkVDVE9SEAISHwobTkFUSVZFX1RJQ0tFVF9BVURJRU5DRV9MSU5LEAMy3QsKFE5hdGl2ZVNlc3Npb25TZXJ2aWNlEoEBChhDbGFpbVdvcmtzcGFjZUVucm9sbG1lbnQSLS5tZW1vaC5pYW0udjEuQ2xhaW1Xb3Jrc3BhY2VFbnJvbGxtZW50UmVxdWVzdBouLm1lbW9oLmlhbS52MS5DbGFpbVdvcmtzcGFjZUVucm9sbG1lbnRSZXNwb25zZSIGirUYAggBErEBCh1DbGFpbVdvcmtzcGFjZUVucm9sbG1lbnRSZXVzZRIyLm1lbW9oLmlhbS52MS5DbGFpbVdvcmtzcGFjZUVucm9sbG1lbnRSZXVzZVJlcXVlc3QaMy5tZW1vaC5pYW0udjEuQ2xhaW1Xb3Jrc3BhY2VFbnJvbGxtZW50UmV1c2VSZXNwb25zZSInirUYIwgCEAEYASIZaWFtOm5hdGl2ZV9zZXNzaW9uOm1hbmFnZSgBEqsBChtDb21wbGV0ZVdvcmtzcGFjZUVucm9sbG1lbnQSMC5tZW1vaC5pYW0udjEuQ29tcGxldGVXb3Jrc3BhY2VFbnJvbGxtZW50UmVxdWVzdBoxLm1lbW9oLmlhbS52MS5Db21wbGV0ZVdvcmtzcGFjZUVucm9sbG1lbnRSZXNwb25zZSInirUYIwgCEAEYASIZaWFtOm5hdGl2ZV9zZXNzaW9uOm1hbmFnZSgBEmkKEFN0YXJ0TmF0aXZlTG9naW4SJS5tZW1vaC5pYW0udjEuU3RhcnROYXRpdmVMb2dpblJlcXVlc3QaJi5tZW1vaC5pYW0udjEuU3RhcnROYXRpdmVMb2dpblJlc3BvbnNlIgaKtRgCCAESdAoSSW5zcGVjdE5hdGl2ZUxvZ2luEicubWVtb2guaWFtLnYxLkluc3BlY3ROYXRpdmVMb2dpblJlcXVlc3QaKC5tZW1vaC5pYW0udjEuSW5zcGVjdE5hdGl2ZUxvZ2luUmVzcG9uc2UiC5ACAYq1GAQIAhABEnEKEkFwcHJvdmVOYXRpdmVMb2dpbhInLm1lbW9oLmlhbS52MS5BcHByb3ZlTmF0aXZlTG9naW5SZXF1ZXN0GigubWVtb2guaWFtLnYxLkFwcHJvdmVOYXRpdmVMb2dpblJlc3BvbnNlIgiKtRgECAIQARJoCg9EZW55TmF0aXZlTG9naW4SJC5tZW1vaC5pYW0udjEuRGVueU5hdGl2ZUxvZ2luUmVxdWVzdBolLm1lbW9oLmlhbS52MS5EZW55TmF0aXZlTG9naW5SZXNwb25zZSIIirUYBAgCEAESZgoPUG9sbE5hdGl2ZUxvZ2luEiQubWVtb2guaWFtLnYxLlBvbGxOYXRpdmVMb2dpblJlcXVlc3QaJS5tZW1vaC5pYW0udjEuUG9sbE5hdGl2ZUxvZ2luUmVzcG9uc2UiBoq1GAIIARKNAQoRSXNzdWVOYXRpdmVUaWNrZXQSJi5tZW1vaC5pYW0udjEuSXNzdWVOYXRpdmVUaWNrZXRSZXF1ZXN0GicubWVtb2guaWFtLnYxLklzc3VlTmF0aXZlVGlja2V0UmVzcG9uc2UiJ4q1GCMIAhABGAEiGWlhbTpuYXRpdmVfc2Vzc2lvbjptYW5hZ2UoARKKAQoQU3dpdGNoTmF0aXZlVGVhbRIlLm1lbW9oLmlhbS52MS5Td2l0Y2hOYXRpdmVUZWFtUmVxdWVzdBomLm1lbW9oLmlhbS52MS5Td2l0Y2hOYXRpdmVUZWFtUmVzcG9uc2UiJ4q1GCMIAhABGAEiGWlhbTpuYXRpdmVfc2Vzc2lvbjptYW5hZ2UoARKTAQoTUmV2b2tlTmF0aXZlU2Vzc2lvbhIoLm1lbW9oLmlhbS52MS5SZXZva2VOYXRpdmVTZXNzaW9uUmVxdWVzdBopLm1lbW9oLmlhbS52MS5SZXZva2VOYXRpdmVTZXNzaW9uUmVzcG9uc2UiJ4q1GCMIAhABGAEiGWlhbTpuYXRpdmVfc2Vzc2lvbjptYW5hZ2UoARoGirUYAggBQjxaOmdpdGh1Yi5jb20vZmVsaW5pY3MvbWVtb2gvdjIvYXBpL2dlbi9nby9tZW1vaC9pYW0vdjE7aWFtdjFiBnByb3RvMw", [file_google_protobuf_timestamp, file_memoh_common_v1_options, file_memoh_iam_v1_types, file_memoh_workspace_v1_types]);
 
 /**
  * StartNativeLoginRequest begins an RFC 8628 + PKCE native daemon login authorization ceremony.
@@ -472,6 +474,299 @@ export const RevokeNativeSessionResponseSchema: GenMessage<RevokeNativeSessionRe
   messageDesc(file_memoh_iam_v1_native_session, 15);
 
 /**
+ * @generated from message memoh.iam.v1.ClaimWorkspaceEnrollmentRequest
+ */
+export type ClaimWorkspaceEnrollmentRequest = Message<"memoh.iam.v1.ClaimWorkspaceEnrollmentRequest"> & {
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 2;
+   */
+  enrollmentId: string;
+
+  /**
+   * UUID
+   *
+   * @generated from field: string attempt_id = 3;
+   */
+  attemptId: string;
+
+  /**
+   * Single-use PKCE secret, never the polling proof.
+   *
+   * @generated from field: string code_verifier = 4;
+   */
+  codeVerifier: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.ClaimWorkspaceEnrollmentRequest.
+ * Use `create(ClaimWorkspaceEnrollmentRequestSchema)` to create a new message.
+ */
+export const ClaimWorkspaceEnrollmentRequestSchema: GenMessage<ClaimWorkspaceEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 16);
+
+/**
+ * @generated from message memoh.iam.v1.ClaimWorkspaceEnrollmentResponse
+ */
+export type ClaimWorkspaceEnrollmentResponse = Message<"memoh.iam.v1.ClaimWorkspaceEnrollmentResponse"> & {
+  /**
+   * Returned once. Restricted to the bound Link, completion and revocation until confirmed.
+   *
+   * @generated from field: string root_grant = 1;
+   */
+  rootGrant: string;
+
+  /**
+   * ses_<base32>
+   *
+   * @generated from field: string session_id = 2;
+   */
+  sessionId: string;
+
+  /**
+   * usr_<base32>
+   *
+   * @generated from field: string user_id = 3;
+   */
+  userId: string;
+
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 4;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: int64 context_generation = 5;
+   */
+  contextGeneration: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp expires_at = 6;
+   */
+  expiresAt?: Timestamp | undefined;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string workspace_id = 7;
+   */
+  workspaceId: string;
+
+  /**
+   * wcr_<base32>
+   *
+   * @generated from field: string credential_id = 8;
+   */
+  credentialId: string;
+
+  /**
+   * @generated from field: string workspace_name = 9;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 10;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: int64 access_revision = 11;
+   */
+  accessRevision: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp confirm_expires_at = 12;
+   */
+  confirmExpiresAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.ClaimWorkspaceEnrollmentResponse.
+ * Use `create(ClaimWorkspaceEnrollmentResponseSchema)` to create a new message.
+ */
+export const ClaimWorkspaceEnrollmentResponseSchema: GenMessage<ClaimWorkspaceEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 17);
+
+/**
+ * @generated from message memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest
+ */
+export type ClaimWorkspaceEnrollmentReuseRequest = Message<"memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest"> & {
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 1;
+   */
+  tenantId: string;
+
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 2;
+   */
+  enrollmentId: string;
+
+  /**
+   * UUID
+   *
+   * @generated from field: string attempt_id = 3;
+   */
+  attemptId: string;
+
+  /**
+   * Single-use PKCE secret.
+   *
+   * @generated from field: string code_verifier = 4;
+   */
+  codeVerifier: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.ClaimWorkspaceEnrollmentReuseRequest.
+ * Use `create(ClaimWorkspaceEnrollmentReuseRequestSchema)` to create a new message.
+ */
+export const ClaimWorkspaceEnrollmentReuseRequestSchema: GenMessage<ClaimWorkspaceEnrollmentReuseRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 18);
+
+/**
+ * Reuse neither rotates the existing grant nor creates a pending session.
+ *
+ * @generated from message memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse
+ */
+export type ClaimWorkspaceEnrollmentReuseResponse = Message<"memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse"> & {
+  /**
+   * ses_<base32>
+   *
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * usr_<base32>
+   *
+   * @generated from field: string user_id = 2;
+   */
+  userId: string;
+
+  /**
+   * tnt_<base32>
+   *
+   * @generated from field: string tenant_id = 3;
+   */
+  tenantId: string;
+
+  /**
+   * @generated from field: int64 context_generation = 4;
+   */
+  contextGeneration: bigint;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string workspace_id = 5;
+   */
+  workspaceId: string;
+
+  /**
+   * wcr_<base32>
+   *
+   * @generated from field: string credential_id = 6;
+   */
+  credentialId: string;
+
+  /**
+   * @generated from field: string workspace_name = 7;
+   */
+  workspaceName: string;
+
+  /**
+   * @generated from field: memoh.workspace.v1.WorkspaceOwnerScope owner_scope = 8;
+   */
+  ownerScope: WorkspaceOwnerScope;
+
+  /**
+   * @generated from field: int64 access_revision = 9;
+   */
+  accessRevision: bigint;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp confirm_expires_at = 10;
+   */
+  confirmExpiresAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.ClaimWorkspaceEnrollmentReuseResponse.
+ * Use `create(ClaimWorkspaceEnrollmentReuseResponseSchema)` to create a new message.
+ */
+export const ClaimWorkspaceEnrollmentReuseResponseSchema: GenMessage<ClaimWorkspaceEnrollmentReuseResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 19);
+
+/**
+ * @generated from message memoh.iam.v1.CompleteWorkspaceEnrollmentRequest
+ */
+export type CompleteWorkspaceEnrollmentRequest = Message<"memoh.iam.v1.CompleteWorkspaceEnrollmentRequest"> & {
+  /**
+   * wen_<base32>
+   *
+   * @generated from field: string enrollment_id = 1;
+   */
+  enrollmentId: string;
+
+  /**
+   * wks_<base32>
+   *
+   * @generated from field: string workspace_id = 2;
+   */
+  workspaceId: string;
+
+  /**
+   * wcr_<base32>
+   *
+   * @generated from field: string credential_id = 3;
+   */
+  credentialId: string;
+};
+
+/**
+ * Describes the message memoh.iam.v1.CompleteWorkspaceEnrollmentRequest.
+ * Use `create(CompleteWorkspaceEnrollmentRequestSchema)` to create a new message.
+ */
+export const CompleteWorkspaceEnrollmentRequestSchema: GenMessage<CompleteWorkspaceEnrollmentRequest> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 20);
+
+/**
+ * @generated from message memoh.iam.v1.CompleteWorkspaceEnrollmentResponse
+ */
+export type CompleteWorkspaceEnrollmentResponse = Message<"memoh.iam.v1.CompleteWorkspaceEnrollmentResponse"> & {
+  /**
+   * @generated from field: bool completed = 1;
+   */
+  completed: boolean;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp completed_at = 2;
+   */
+  completedAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message memoh.iam.v1.CompleteWorkspaceEnrollmentResponse.
+ * Use `create(CompleteWorkspaceEnrollmentResponseSchema)` to create a new message.
+ */
+export const CompleteWorkspaceEnrollmentResponseSchema: GenMessage<CompleteWorkspaceEnrollmentResponse> = /*@__PURE__*/
+  messageDesc(file_memoh_iam_v1_native_session, 21);
+
+/**
  * NativeLoginPollStatus reports the state of an in-flight native device login ceremony.
  *
  * @generated from enum memoh.iam.v1.NativeLoginPollStatus
@@ -550,12 +845,42 @@ export const NativeTicketAudienceSchema: GenEnum<NativeTicketAudience> = /*@__PU
 /**
  * NativeSessionService coordinates unified single-host daemon authentication, team context switching,
  * short-lived audience-scoped ticket issuance, and native session revocation.
- * Root grant tokens are strictly restricted to IssueNativeTicket, SwitchNativeTeam, and RevokeNativeSession;
+ * Root grant tokens are restricted to native session management procedures;
  * they are rejected on all ordinary business Bearer, browser cookie, and Link endpoints.
  *
  * @generated from service memoh.iam.v1.NativeSessionService
  */
 export const NativeSessionService: GenService<{
+  /**
+   * Anonymous PKCE claim of an approved new session and registration.
+   *
+   * @generated from rpc memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollment
+   */
+  claimWorkspaceEnrollment: {
+    methodKind: "unary";
+    input: typeof ClaimWorkspaceEnrollmentRequestSchema;
+    output: typeof ClaimWorkspaceEnrollmentResponseSchema;
+  },
+  /**
+   * The original native root grant and the PKCE verifier are both required.
+   *
+   * @generated from rpc memoh.iam.v1.NativeSessionService.ClaimWorkspaceEnrollmentReuse
+   */
+  claimWorkspaceEnrollmentReuse: {
+    methodKind: "unary";
+    input: typeof ClaimWorkspaceEnrollmentReuseRequestSchema;
+    output: typeof ClaimWorkspaceEnrollmentReuseResponseSchema;
+  },
+  /**
+   * Confirm the caller's exact binding after the first acknowledged Link heartbeat.
+   *
+   * @generated from rpc memoh.iam.v1.NativeSessionService.CompleteWorkspaceEnrollment
+   */
+  completeWorkspaceEnrollment: {
+    methodKind: "unary";
+    input: typeof CompleteWorkspaceEnrollmentRequestSchema;
+    output: typeof CompleteWorkspaceEnrollmentResponseSchema;
+  },
   /**
    * StartNativeLogin starts an anonymous RFC 8628 + PKCE native device login ceremony.
    *

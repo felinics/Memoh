@@ -503,6 +503,13 @@ func assertWorkspaceDictionary(t *testing.T, doc string) {
 			"`fk_ws_workspace_enrollments_workspace`: FOREIGN KEY (`tenant_id`, `workspace_id`) REFERENCES `ws_workspaces` (`tenant_id`, `id`)",
 			"`ws_workspace_enrollments_read` (FOR SELECT TO `role_app_tenant`)",
 		},
+		"ws_workspace_portal_approvals": {
+			"- **Row-Level Security:** `ENABLED, FORCED`",
+			"`ws_workspace_portal_approvals_pkey`: PRIMARY KEY (`enrollment_id`)",
+			"`ws_workspace_portal_approvals_poll_proof_sha256_key`: UNIQUE (`poll_proof_sha256`)",
+			"`ws_workspace_portal_approvals_app_read` (FOR SELECT TO `role_app_tenant`)",
+			"`ws_workspace_portal_approvals_tenant_write` (FOR ALL TO `role_app_tenant`): " + isolation,
+		},
 		"ws_workspace_scripts": {
 			"- **Row-Level Security:** `ENABLED, FORCED`",
 			"`pk_ws_workspace_scripts`: PRIMARY KEY (`tenant_id`, `workspace_id`, `name`)",

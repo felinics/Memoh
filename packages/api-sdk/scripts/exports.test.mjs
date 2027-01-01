@@ -848,9 +848,16 @@ test("process control exposes five unary RPCs, separate from enrollment, credent
   assert.equal(customerSdk.MachineCredentialService, undefined);
   assert.equal(customerSdk.WorkspacePairingService.method.redeemConnectToken, undefined);
   assert.deepEqual(Object.keys(customerSdk.WorkspacePairingService.method).sort(), [
+    "cancelPortalEnrollment",
+    "cancelPortalEnrollmentByProof",
     "createConnectToken",
+    "createPortalEnrollment",
+    "decidePortalEnrollment",
     "getConnectStatus",
+    "getPortalEnrollment",
+    "getPortalEnrollmentProgress",
     "getWorkspaceEnrollmentReceipt",
+    "redeemPortalEnrollment",
     "redeemWorkspaceEnrollment",
   ]);
   assert.equal(

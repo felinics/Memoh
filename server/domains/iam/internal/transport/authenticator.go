@@ -270,6 +270,8 @@ func (a *PublicAuthenticator) allowsNativeTicketAudience(r *http.Request, aud pu
 func isNativeSessionManageProcedure(path string) bool {
 	switch path {
 	case iamv1connect.NativeSessionServiceIssueNativeTicketProcedure,
+		iamv1connect.NativeSessionServiceClaimWorkspaceEnrollmentReuseProcedure,
+		iamv1connect.NativeSessionServiceCompleteWorkspaceEnrollmentProcedure,
 		iamv1connect.NativeSessionServiceSwitchNativeTeamProcedure,
 		iamv1connect.NativeSessionServiceRevokeNativeSessionProcedure:
 		return true

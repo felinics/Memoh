@@ -8,6 +8,12 @@ export interface ConnectIntent {
   readonly serverOrigin: string
   readonly ownerScope: ConnectScope
   readonly workdir: string
+  readonly installTarget?: {
+    readonly baseUrl: string
+    readonly version: string
+    readonly posixScriptSha: string
+    readonly windowsScriptSha: string
+  }
 }
 
 export interface VerifiedInstallCommand {
@@ -25,7 +31,7 @@ const SAFE_URL_FORBIDDEN_RE = /['"`$;|<>\\\s&?#]/
 const STRICT_BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 
 const MAX_ENROLLMENT_CODE_BYTES = 256
-const ENROLLMENT_PREFIX = 'mc_enr_'
+const ENROLLMENT_PREFIX = 'mc_penr_'
 const ENROLLMENT_ENV_RE = /^[a-z][a-z0-9_]{1,31}$/
 const ENROLLMENT_PAYLOAD_RE = /^[0-9A-Za-z]{22,}$/
 
@@ -191,6 +197,7 @@ function verifyCanonicalPosix(
   origin: string,
   workdir: string,
   tenantScope: boolean,
+  target: ConnectIntent['installTarget'],
 ): VerifiedInstallCommand | null {
   if (!command.startsWith(POSIX_HEAD) || !command.endsWith(POSIX_SUFFIX)) return null
   const body = command.slice(POSIX_HEAD.length, command.length - POSIX_SUFFIX.length)
@@ -214,6 +221,7 @@ function verifyCanonicalPosix(
   if (execMidIdx < 0) return null
   const sha = rest.slice(0, execMidIdx)
   if (!SHA256_LOWER_HEX_RE.test(sha)) return null
+  if (target && (target.posixScriptSha !== sha || target.version !== parsedUrl.version || target.baseUrl !== parsedUrl.baseUrl)) return null
   rest = rest.slice(execMidIdx + POSIX_EXEC_MID.length)
 
   const originParsed = unquotePosixPrefix(rest)
@@ -253,6 +261,7 @@ function verifyCanonicalPowerShell(
   origin: string,
   workdir: string,
   tenantScope: boolean,
+  target: ConnectIntent['installTarget'],
 ): VerifiedInstallCommand | null {
   if (!command.startsWith(PS_HEAD) || !command.endsWith(PS_SUFFIX)) return null
   const body = command.slice(PS_HEAD.length, command.length - PS_SUFFIX.length)
@@ -269,6 +278,7 @@ function verifyCanonicalPowerShell(
   if (execMidIdx < 0) return null
   const sha = rest.slice(0, execMidIdx)
   if (!SHA256_LOWER_HEX_RE.test(sha)) return null
+  if (target && (target.windowsScriptSha !== sha || target.version !== parsedUrl.version || target.baseUrl !== parsedUrl.baseUrl)) return null
   rest = rest.slice(execMidIdx + PS_EXEC_MID.length)
 
   const quotedOrigin = `'${origin}'`
@@ -325,13 +335,13 @@ export function verifyInstallCommand(command: string, intent: ConnectIntent): Ve
 
   const tenantScope = intent.ownerScope === 'tenant'
   if (intent.platform === 'powershell') {
-    return verifyCanonicalPowerShell(command, strictOrigin, workdirCheck.value, tenantScope)
+    return verifyCanonicalPowerShell(command, strictOrigin, workdirCheck.value, tenantScope, intent.installTarget)
   }
-  return verifyCanonicalPosix(command, strictOrigin, workdirCheck.value, tenantScope)
+  return verifyCanonicalPosix(command, strictOrigin, workdirCheck.value, tenantScope, intent.installTarget)
 }
 
 /**
- * Verifies the exact wire shape of a single-use enrollment token (`mc_enr_<env>_<payload>`).
+ * Verifies the exact wire shape of a portal-only enrollment token (`mc_penr_<env>_<payload>`).
  * Rejects PATs, tenant keys, machine credentials, whitespace, control characters, and shell metacharacters.
  */
 export function isEnrollmentCode(value: string): boolean {

@@ -9,12 +9,15 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/iam/internal/store"
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
+	"github.com/felinics/memoh/v2/server/kernel/db"
 )
 
 var _ iamspi.NativeSessionLinkCoordinator = (*Service)(nil)
 
 // Deps bundles the dependencies required by the native session service.
 type Deps struct {
+	SystemReader     db.SystemReadRunner
+	PortalEnrollment iamspi.PortalEnrollmentCoordinator
 	Store            *store.Store
 	Sessions         *shared.SessionHelper
 	NativeRevoker    *shared.NativeRevocationCoordinator
@@ -31,6 +34,8 @@ type Deps struct {
 // Service orchestrates native daemon device login, ticket issuance, team switching,
 // single-session revocation, and same-transaction workspace link coordination.
 type Service struct {
+	systemReader     db.SystemReadRunner
+	portal           iamspi.PortalEnrollmentCoordinator
 	store            *store.Store
 	sessions         *shared.SessionHelper
 	nativeRevoker    *shared.NativeRevocationCoordinator
@@ -59,6 +64,8 @@ func New(d Deps) *Service {
 		rates = shared.NewRateGuard(nil, nil, shared.RateLimitSettings{})
 	}
 	return &Service{
+		systemReader:     d.SystemReader,
+		portal:           d.PortalEnrollment,
 		store:            d.Store,
 		sessions:         d.Sessions,
 		nativeRevoker:    nativeRevoker,

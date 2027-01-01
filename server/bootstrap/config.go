@@ -53,6 +53,7 @@ var (
 		"app.api_key_sha256",
 		"app.iam_erasure_email",
 		"app.invite_token_sha256",
+		"app.portal_approval_poll_sha256",
 		"app.workspace_enrollment_sha256",
 	}
 )

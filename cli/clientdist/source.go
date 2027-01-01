@@ -153,6 +153,16 @@ func SupportsSessionOnlyEnrollment(version string) bool {
 	return snapshot && isAllASCIIDigits(number) && comparePrereleaseID(number, "11") >= 0
 }
 
+// SupportsPortalEnrollmentApproval requires an explicitly configured minimum
+// release. Both inputs must use the canonical client distribution format.
+func SupportsPortalEnrollmentApproval(version, minVersion string) bool {
+	if minVersion == "" {
+		return false
+	}
+	order, err := CompareVersions(version, minVersion)
+	return err == nil && order >= 0
+}
+
 // CompareVersions compares two canonical SemVer versions using SemVer 2.0.0
 // precedence. It returns -1 if a < b, 0 if a == b, and 1 if a > b.
 func CompareVersions(a, b string) (int, error) {
