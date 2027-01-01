@@ -1,6 +1,6 @@
+import { extractApiError, parseApiError, type ApiError } from '@memoh/api-sdk'
 import { toast, type ExternalToast } from 'sonner'
 import {
-  apiErrorFault,
   apiErrorStatus,
   resolveApiError,
   UserFacingError,
@@ -10,7 +10,7 @@ import {
 } from '@/data'
 import { getMessages, type Messages } from '@/infra/i18n'
 import { containsWorkspaceSecretMarker } from '@/infra/sentry'
-import { lookupErrorMessage, lookupHttpStatusMessage } from '@/shared/i18n/error-messages'
+import { lookupErrorKindMessage, lookupErrorMessage } from '@/shared/i18n/error-messages'
 import { hasActiveTargetInvoker, invokeRegisteredTarget } from '@/shared/targets'
 
 const COMPACT_ID_MAX_LENGTH = 14
@@ -56,6 +56,17 @@ function formatCompactCorrelationDisplay(
   return `${label}: ${displayId}`
 }
 
+// Anything else, such as a local `new Error()`, says nothing about the server.
+function requestError(error: unknown): ApiError | null {
+  if (error instanceof UserFacingError) return null
+  const known = extractApiError(error)
+  if (known) return known
+  const failedRequest = error instanceof TypeError
+    || apiErrorStatus(error) !== undefined
+    || (error instanceof Error && error.name === 'AbortError')
+  return failedRequest ? parseApiError(error) : null
+}
+
 export function formatLocalizedApiError(
   error: unknown,
   fallback?: string,
@@ -63,8 +74,8 @@ export function formatLocalizedApiError(
 ): LocalizedApiError {
   const m = options.m ?? getMessages()
   const defaultFallback = fallback ?? m.common_requestFailed()
-  const canceled = apiErrorStatus(error) === 499 || apiErrorFault(error) === 'canceled'
-  if (canceled) {
+  const api = requestError(error)
+  if (api?.kind === 'canceled') {
     return {
       message: '',
       status: apiErrorStatus(error),
@@ -74,14 +85,7 @@ export function formatLocalizedApiError(
 
   const resolved = resolveApiError(error, defaultFallback, options)
   const codeOrReason = resolved.code ?? resolved.reason
-  const localizedByCode = lookupErrorMessage(codeOrReason, resolved.args, resolved.subkey, m)
-  const isHttpCode = Boolean(codeOrReason && /^http[._]/i.test(codeOrReason))
-  const localizedByStatus = !localizedByCode && (!codeOrReason || isHttpCode)
-    ? lookupHttpStatusMessage(resolved.status, m)
-    : undefined
-
-  const localized = localizedByCode ?? localizedByStatus
-    ?? (error instanceof TypeError || codeOrReason === 'client.network_error' ? m.common_networkError() : undefined)
+  const localized = api ? lookupErrorMessage(codeOrReason, m, api) ?? lookupErrorKindMessage(api, m) : undefined
   let message = localized ?? (error instanceof UserFacingError ? resolved.message : defaultFallback)
   if (options.prefixFallback && localized && localized !== defaultFallback) {
     message = `${defaultFallback}: ${message}`

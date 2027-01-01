@@ -19,6 +19,7 @@ import { toastApiError } from '@/shared/feedback/toast-error'
 import { ProviderIcon } from '@/shared/icons'
 import { suggestProviderName } from './provider-presets'
 import { isLocalEndpoint } from './endpoint'
+import { matchFieldErrors, type FieldErrors } from './field-errors'
 import { appliedCatalogRefresh } from './useProviderModelCatalog'
 import { useProviderViewActive } from './useProviderViewActive'
 
@@ -104,6 +105,7 @@ export function AddProviderDialog({
   const [baseline, setBaseline] = useState(formState)
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false)
   const [submittedOnce, setSubmittedOnce] = useState(false)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [prevOpen, setPrevOpen] = useState(open)
   if (open !== prevOpen) {
     setPrevOpen(open)
@@ -113,6 +115,7 @@ export function AddProviderDialog({
       setFormState(next)
       setBaseline(next)
       setSubmittedOnce(false)
+      setFieldErrors({})
     }
   }
   const isDirty = isAddProviderDirty(formState, baseline)
@@ -173,11 +176,13 @@ export function AddProviderDialog({
 
   function handlePresetChange(nextPresetId: string) {
     if (nextPresetId === formState.presetId) return
+    setFieldErrors({})
     setFormState(presetDraft(byId.get(nextPresetId), providers))
   }
 
   async function handleSubmit() {
     setSubmittedOnce(true)
+    setFieldErrors({})
     try {
       const created = await createProviderMutation.mutateAsync({
         body: {
@@ -201,12 +206,16 @@ export function AddProviderDialog({
       }
       if (isActive()) onOpenChange(false)
     } catch (error) {
-      toastApiError(error, m.common_saveFailed())
+      const matched = matchFieldErrors(error, m)
+      setFieldErrors(matched)
+      if (Object.keys(matched).length === 0) toastApiError(error, m.common_saveFailed())
     }
   }
 
-  const change = (key: 'name' | 'baseUrl' | 'apiKey' | 'clientType') => (value: string) =>
+  const change = (key: 'name' | 'baseUrl' | 'apiKey' | 'clientType') => (value: string) => {
+    setFieldErrors({})
     setFormState(previous => ({ ...previous, [key]: value }))
+  }
   const secretId = `key:${formState.presetId}`
   const inputIds: Record<string, string> = {
     name: 'provider-create-name',
@@ -236,13 +245,13 @@ export function AddProviderDialog({
               search: { placeholder: m.provider_presetSearchPlaceholder(), empty: m.provider_presetNoResults() },
             }),
             form.field('name', m.common_name(), formState.name, change('name'), {
-              hint: m.common_namePlaceholder(), error: submittedOnce ? nameError : undefined,
+              hint: m.common_namePlaceholder(), error: fieldErrors.name || (submittedOnce ? nameError : undefined),
             }),
             form.field(secretId, m.provider_apiKey(), formState.apiKey, change('apiKey'), {
-              format: 'password', hint: m.provider_apiKeyPlaceholder(), error: submittedOnce ? apiKeyError : undefined,
+              format: 'password', hint: m.provider_apiKeyPlaceholder(), error: fieldErrors.apiKey || (submittedOnce ? apiKeyError : undefined),
             }),
             form.field('url', m.provider_url(), formState.baseUrl, change('baseUrl'), {
-              format: 'url', hint: m.provider_urlPlaceholder(), error: submittedOnce ? baseUrlError : undefined,
+              format: 'url', hint: m.provider_urlPlaceholder(), error: fieldErrors.baseUrl || (submittedOnce ? baseUrlError : undefined),
             }),
             !selectedPreset && form.choice('type', m.provider_clientType(), formState.clientType,
               LLM_CLIENT_TYPE_LIST, change('clientType'), {

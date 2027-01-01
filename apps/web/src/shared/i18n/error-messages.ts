@@ -1,129 +1,129 @@
+import type { ApiError } from '@memoh/api-sdk'
 import { editionRuntime } from '@/infra/edition-runtime'
 import { getMessages, type Messages } from '@/infra/i18n'
 
-export type ErrorMessageArgs = Record<string, string | number>
-export type ErrorMessageFormatter = (args?: ErrorMessageArgs, m?: Messages) => string
+type Formatter = (m: Messages, error?: ApiError) => string
 
-function strArg(args: ErrorMessageArgs | undefined, key: string): string {
-  const val = args?.[key]
-  return val === undefined || val === null ? '' : String(val)
+function rateLimited(m: Messages, error?: ApiError): string {
+  const seconds = Math.ceil((error?.retryAfterMs ?? 0) / 1000)
+  if (seconds <= 0) return m.errors_http_too_many_requests()
+  return seconds <= 90
+    ? m.errors_kind_rate_limited_seconds({ seconds })
+    : m.errors_kind_rate_limited_minutes({ minutes: Math.ceil(seconds / 60) })
 }
 
-export const ERROR_MESSAGES: Record<string, ErrorMessageFormatter> = {
-  ACCOUNT_PENDING_APPROVAL: (_args, m = getMessages()) => m.errors_ACCOUNT_PENDING_APPROVAL(),
-  FREE_TEAM_LIMIT_REACHED: (_args, m = getMessages()) => m.errors_FREE_TEAM_LIMIT_REACHED(),
-  INVALID_ARGUMENT: (_args, m = getMessages()) => m.errors_INVALID_ARGUMENT(),
-  INVALID_CREDENTIALS: (_args, m = getMessages()) => m.errors_INVALID_CREDENTIALS(),
-  INVALID_PASSWORD: (_args, m = getMessages()) => m.errors_INVALID_PASSWORD(),
-  LOGIN_CODE_INVALID: (_args, m = getMessages()) => m.errors_LOGIN_CODE_INVALID(),
-  LOGIN_CODE_SEND_TOO_FREQUENT: (_args, m = getMessages()) => m.errors_LOGIN_CODE_SEND_TOO_FREQUENT(),
-  MFA_NOT_ENABLED: (_args, m = getMessages()) => m.errors_MFA_NOT_ENABLED(),
-  PROMOTION_CODE_MIN_SUBTOTAL_NOT_MET: (_args, m = getMessages()) => m.errors_PROMOTION_CODE_MIN_SUBTOTAL_NOT_MET(),
-  PROMOTION_CODE_MIN_SUBTOTAL_NOT_MET__WITH_AMOUNT: (args, m = getMessages()) => m.errors_PROMOTION_CODE_MIN_SUBTOTAL_NOT_MET__WITH_AMOUNT({ min_amount: strArg(args, 'min_amount'), currency: strArg(args, 'currency') }),
-  REGISTRATION_DISABLED: (_args, m = getMessages()) => m.errors_REGISTRATION_DISABLED(),
-  TEAM_SEAT_LIMIT_REACHED: (_args, m = getMessages()) => m.errors_TEAM_SEAT_LIMIT_REACHED(),
-  TEAM_SLUG_TAKEN: (_args, m = getMessages()) => m.errors_TEAM_SLUG_TAKEN(),
-  agent_chat_model_not_configured: (_args, m = getMessages()) => m.errors_agent_chat_model_not_configured(),
-  agent_empty_response: (_args, m = getMessages()) => m.errors_agent_empty_response(),
-  agent_provider_auth_failed: (_args, m = getMessages()) => m.errors_agent_provider_auth_failed(),
-  agent_provider_overloaded: (_args, m = getMessages()) => m.errors_agent_provider_overloaded(),
-  agent_provider_permission_denied: (_args, m = getMessages()) => m.errors_agent_provider_permission_denied(),
-  agent_provider_quota_exhausted: (_args, m = getMessages()) => m.errors_agent_provider_quota_exhausted(),
-  agent_provider_rate_limited: (_args, m = getMessages()) => m.errors_agent_provider_rate_limited(),
-  agent_provider_request_rejected: (_args, m = getMessages()) => m.errors_agent_provider_request_rejected(),
-  agent_provider_unreachable: (_args, m = getMessages()) => m.errors_agent_provider_unreachable(),
-  agent_response_interrupted: (_args, m = getMessages()) => m.errors_agent_response_interrupted(),
-  agent_response_timeout: (_args, m = getMessages()) => m.errors_agent_response_timeout(),
-  agent_tool_timeout: (_args, m = getMessages()) => m.errors_agent_tool_timeout(),
-  bot_name_taken: (_args, m = getMessages()) => m.errors_bot_name_taken(),
-  canceled: (_args, m = getMessages()) => m.errors_canceled(),
-  http_conflict: (_args, m = getMessages()) => m.errors_http_conflict(),
-  http_method_not_allowed: (_args, m = getMessages()) => m.errors_http_method_not_allowed(),
-  http_payload_too_large: (_args, m = getMessages()) => m.errors_http_payload_too_large(),
-  http_unsupported_media_type: (_args, m = getMessages()) => m.errors_http_unsupported_media_type(),
-  internal: (_args, m = getMessages()) => m.errors_internal(),
-  iam_tenant_invitation_not_found: (_args, m = getMessages()) => m.errors_INVITATION_NOT_FOUND(),
-  llmrequests_provider_name_conflict: (_args, m = getMessages()) => m.errors_provider_name_taken(),
-  llmrequests_provider_not_found: (_args, m = getMessages()) => m.errors_provider_not_found(),
-  llmrequests_provider_disabled: (_args, m = getMessages()) => m.common_disabled(),
-  llmrequests_missing_secret: (_args, m = getMessages()) => m.provider_apiKeyRequired(),
-  llmrequests_upstream_failed: (_args, m = getMessages()) => m.errors_agent_provider_unreachable(),
-  model_not_found: (_args, m = getMessages()) => m.errors_model_not_found(),
-  workspace_access_revoked: (_args, m = getMessages()) => m.errors_workspace_access_revoked(),
-  workspace_client_upgrade_required: (_args, m = getMessages()) => m.errors_workspace_client_upgrade_required(),
-  workspace_conflict: (_args, m = getMessages()) => m.errors_workspace_conflict(),
-  workspace_credential_required: (_args, m = getMessages()) => m.errors_workspace_credential_required(),
-  workspace_credential_revoked: (_args, m = getMessages()) => m.errors_workspace_credential_revoked(),
-  workspace_daemon_failed: (_args, m = getMessages()) => m.errors_workspace_daemon_failed(),
-  workspace_disabled: (_args, m = getMessages()) => m.errors_workspace_disabled(),
-  workspace_invalid_input: (_args, m = getMessages()) => m.errors_workspace_invalid_input(),
-  workspace_mismatch: (_args, m = getMessages()) => m.errors_workspace_mismatch(),
-  workspace_offline: (_args, m = getMessages()) => m.errors_workspace_offline(),
-  workspace_protocol_unsupported: (_args, m = getMessages()) => m.errors_workspace_protocol_unsupported(),
-  workspace_store_failed: (_args, m = getMessages()) => m.errors_workspace_store_failed(),
-  workspace_superseded: (_args, m = getMessages()) => m.errors_workspace_superseded(),
-  workspace_file_revision_conflict: (_args, m = getMessages()) => m.errors_workspace_file_revision_conflict(),
-  workspace_not_found: (_args, m = getMessages()) => m.errors_workspace_not_found(),
-  workspace_start_failed: (_args, m = getMessages()) => m.errors_workspace_start_failed(),
+function weakPassword(m: Messages, error?: ApiError): string {
+  const params = error?.fieldViolations[0]?.params
+  return params?.min && params.max ? m.errors_iam_weak_password({ min: params.min, max: params.max }) : m.auth_registerFailed()
 }
 
-export const HTTP_STATUS_ERROR_MESSAGES: Readonly<Record<number, (m?: Messages) => string>> = {
-  400: (m = getMessages()) => m.errors_http_bad_request(),
-  401: (m = getMessages()) => m.errors_http_unauthorized(),
-  403: (m = getMessages()) => m.errors_http_forbidden(),
-  404: (m = getMessages()) => m.errors_http_not_found(),
-  405: (m = getMessages()) => m.errors_http_method_not_allowed(),
-  408: (m = getMessages()) => m.errors_http_gateway_timeout(),
-  409: (m = getMessages()) => m.errors_http_conflict(),
-  413: (m = getMessages()) => m.errors_http_payload_too_large(),
-  415: (m = getMessages()) => m.errors_http_unsupported_media_type(),
-  422: (m = getMessages()) => m.errors_http_unprocessable_entity(),
-  426: (m = getMessages()) => m.errors_http_upgrade_required(),
-  429: (m = getMessages()) => m.errors_http_too_many_requests(),
-  500: (m = getMessages()) => m.errors_internal(),
-  501: (m = getMessages()) => m.errors_http_not_implemented(),
-  502: (m = getMessages()) => m.errors_http_bad_gateway(),
-  503: (m = getMessages()) => m.errors_http_service_unavailable(),
-  504: (m = getMessages()) => m.errors_http_gateway_timeout(),
+const CODE_MESSAGES: Readonly<Record<string, Formatter>> = {
+  'auth.invalid_token': m => m.errors_auth_session_expired(),
+  'auth.tenant_suspended': m => m.errors_auth_tenant_suspended(),
+  'auth.unauthenticated': m => m.errors_auth_session_expired(),
+  'iam.admission_denied': m => m.errors_iam_admission_denied(),
+  'iam.auth_method_disabled': m => m.errors_iam_auth_method_disabled(),
+  'iam.device_expired_token': m => m.errors_iam_device_expired_token(),
+  'iam.email_delivery_unavailable': m => m.errors_iam_email_delivery_unavailable(),
+  'iam.email_taken': m => m.errors_iam_email_taken(),
+  'iam.invalid_credentials': m => m.errors_INVALID_CREDENTIALS(),
+  'iam.legal_acceptance_required': m => m.errors_iam_legal_acceptance_required(),
+  'iam.member_already_exists': m => m.errors_iam_member_already_exists(),
+  'iam.mfa_expired': m => m.auth_unified_mfaExpired(),
+  'iam.native_login_not_pending': m => m.errors_iam_device_expired_token(),
+  'iam.oauth_already_linked': m => m.errors_iam_oauth_already_linked(),
+  'iam.oauth_canceled': m => m.auth_oauthCallback_reasons_denied(),
+  'iam.oauth_email_unverified': m => m.errors_iam_oauth_email_unverified(),
+  'iam.oauth_invalid_identity': m => m.auth_oauthCallback_reasons_exchange_failed(),
+  'iam.oauth_invalid_state': m => m.auth_oauthCallback_reasons_state_invalid(),
+  'iam.oauth_link_required': m => m.errors_iam_oauth_link_required(),
+  'iam.oauth_unavailable': m => m.auth_oauthCallback_reasons_provider_unavailable(),
+  'iam.passkey_cloned': m => m.errors_iam_passkey_invalid(),
+  'iam.passkey_invalid': m => m.errors_iam_passkey_invalid(),
+  'iam.passkey_not_found': m => m.errors_iam_passkey_not_found(),
+  'iam.rate_limited': rateLimited,
+  'iam.registration_disabled': m => m.errors_REGISTRATION_DISABLED(),
+  'iam.session_not_found': m => m.errors_auth_session_expired(),
+  'iam.signup_invitation_invalid': m => m.errors_iam_signup_invitation_invalid(),
+  'iam.signup_ticket_invalid': m => m.errors_iam_signup_ticket_invalid(),
+  'iam.single_tenant_mode': m => m.errors_iam_single_tenant_mode(),
+  'iam.tenant_invitation_not_found': m => m.errors_INVITATION_NOT_FOUND(),
+  'iam.tenant_invite_signup_disabled': m => m.errors_iam_tenant_invite_signup_disabled(),
+  'iam.user_inactive': m => m.auth_oauthCallback_reasons_account_inactive(),
+  'iam.weak_password': weakPassword,
+  'llmrequests.encryption_unavailable': m => m.errors_llmrequests_encryption_unavailable(),
+  'llmrequests.missing_secret': m => m.provider_apiKeyRequired(),
+  'llmrequests.provider_disabled': m => m.errors_llmrequests_provider_disabled(),
+  'llmrequests.provider_in_use': m => m.errors_llmrequests_provider_in_use(),
+  'llmrequests.provider_name_conflict': m => m.errors_provider_name_taken(),
+  'llmrequests.provider_not_found': m => m.errors_provider_not_found(),
+  'llmrequests.upstream_failed': (m, error) => error?.kind === 'rate_limited'
+    ? m.errors_llmrequests_upstream_rate_limited()
+    : error?.kind === 'timeout' ? m.errors_llmrequests_upstream_timeout() : m.errors_llmrequests_upstream_failed(),
+  'agent.chat_model_not_configured': m => m.errors_agent_chat_model_not_configured(),
+  'agent.empty_response': m => m.errors_agent_empty_response(),
+  'agent.provider_auth_failed': m => m.errors_agent_provider_auth_failed(),
+  'agent.provider_overloaded': m => m.errors_agent_provider_overloaded(),
+  'agent.provider_permission_denied': m => m.errors_agent_provider_permission_denied(),
+  'agent.provider_quota_exhausted': m => m.errors_agent_provider_quota_exhausted(),
+  'agent.provider_rate_limited': m => m.errors_agent_provider_rate_limited(),
+  'agent.provider_request_rejected': m => m.errors_agent_provider_request_rejected(),
+  'agent.provider_unreachable': m => m.errors_agent_provider_unreachable(),
+  'agent.response_interrupted': m => m.errors_agent_response_interrupted(),
+  'agent.response_timeout': m => m.errors_agent_response_timeout(),
+  'agent.tool_timeout': m => m.errors_agent_tool_timeout(),
+  'bot.name_taken': m => m.errors_bot_name_taken(),
+  canceled: m => m.errors_canceled(),
+  'http.conflict': m => m.errors_http_conflict(),
+  'http.method_not_allowed': m => m.errors_http_method_not_allowed(),
+  'http.payload_too_large': m => m.errors_http_payload_too_large(),
+  'http.unsupported_media_type': m => m.errors_http_unsupported_media_type(),
+  internal: m => m.errors_internal(),
+  'model.not_found': m => m.errors_model_not_found(),
+  'workspace.access_revoked': m => m.errors_workspace_access_revoked(),
+  'workspace.client_upgrade_required': m => m.errors_workspace_client_upgrade_required(),
+  'workspace.conflict': m => m.errors_workspace_conflict(),
+  'workspace.credential_required': m => m.errors_workspace_credential_required(),
+  'workspace.credential_revoked': m => m.errors_workspace_credential_revoked(),
+  'workspace.daemon_failed': m => m.errors_workspace_daemon_failed(),
+  'workspace.disabled': m => m.errors_workspace_disabled(),
+  'workspace.invalid_input': m => m.errors_workspace_invalid_input(),
+  'workspace.mismatch': m => m.errors_workspace_mismatch(),
+  'workspace.offline': m => m.errors_workspace_offline(),
+  'workspace.protocol_unsupported': m => m.errors_workspace_protocol_unsupported(),
+  'workspace.store_failed': m => m.errors_workspace_store_failed(),
+  'workspace.superseded': m => m.errors_workspace_superseded(),
+  'workspace.file_revision_conflict': m => m.errors_workspace_file_revision_conflict(),
+  'workspace.not_found': m => m.errors_workspace_not_found(),
+  'workspace.start_failed': m => m.errors_workspace_start_failed(),
 }
 
-function normalizeErrorArgs(args?: Record<string, unknown>): ErrorMessageArgs | undefined {
-  if (!args) return undefined
-  const out: ErrorMessageArgs = {}
-  for (const [k, v] of Object.entries(args)) {
-    if (typeof v === 'string' || typeof v === 'number') {
-      out[k] = v
-    }
-  }
-  return out
+// A kind absent here says too little on its own: "invalid input" or "signed out"
+// misleads on a sign-in page, so the caller's own wording is better.
+const KIND_MESSAGES: Readonly<Partial<Record<ApiError['kind'], Formatter>>> = {
+  conflict: m => m.errors_kind_conflict(),
+  dependency: m => m.errors_kind_dependency(),
+  internal: m => m.errors_internal(),
+  network: m => m.common_networkError(),
+  not_found: m => m.errors_kind_not_found(),
+  permission_denied: m => m.errors_http_forbidden(),
+  rate_limited: rateLimited,
+  timeout: m => m.errors_kind_timeout(),
 }
 
 export function lookupErrorMessage(
   code: string | undefined,
-  args?: Record<string, unknown>,
-  subkey?: string,
   m: Messages = getMessages(),
+  error?: ApiError,
 ): string | undefined {
   if (!code) return undefined
-  const normalizedArgs = normalizeErrorArgs(args)
-  const normalizedCode = code.includes('.') ? code.replace(/\./g, '_') : code
-
-  if (subkey) {
-    const subFormatter = ERROR_MESSAGES[`${normalizedCode}__${subkey}`]
-    if (subFormatter) return subFormatter(normalizedArgs, m)
-  }
-
-  const extension = editionRuntime.formatError?.(normalizedCode, m)
-  if (extension) return extension
-  const formatter = ERROR_MESSAGES[normalizedCode] ?? ERROR_MESSAGES[code]
-  return formatter ? formatter(normalizedArgs, m) : undefined
+  return editionRuntime.formatError?.(code, m) ?? CODE_MESSAGES[code]?.(m, error)
 }
 
-export function lookupHttpStatusMessage(
-  status: number | undefined,
-  m: Messages = getMessages(),
-): string | undefined {
-  if (status === undefined) return undefined
-  const formatter = HTTP_STATUS_ERROR_MESSAGES[status]
-  return formatter ? formatter(m) : undefined
+export function lookupErrorKindMessage(error: ApiError, m: Messages = getMessages()): string | undefined {
+  // Gateways answer without a body, so these two share one kind and no code.
+  if (error.code === 'resource_exhausted') {
+    return error.status === 413 ? m.errors_http_payload_too_large() : m.errors_http_too_many_requests()
+  }
+  return KIND_MESSAGES[error.kind]?.(m, error)
 }

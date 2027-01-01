@@ -37,6 +37,7 @@ import { useRetainedValue } from '@/shared'
 import { toastApiError } from '@/shared/feedback/toast-error'
 import { useFormAction } from '@/shared/settings/useFormAction'
 import { formatReasoningEffortLabel } from '@/shared/model-select'
+import { matchFieldErrors, type FieldErrors } from './field-errors'
 import type { ModelRecord } from './gallery-sections'
 import { useProviderViewActive } from './useProviderViewActive'
 
@@ -126,9 +127,14 @@ export function CreateModelDialog({
 
   const displayEditingModel = useRetainedValue(editingModel, open)
 
-  const [form, setForm] = useState<ModelFormState>(() =>
+  const [form, updateForm] = useState<ModelFormState>(() =>
     buildInitialModelForm(displayEditingModel),
   )
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  function setForm(next: (previous: ModelFormState) => ModelFormState) {
+    setFieldErrors({})
+    updateForm(next)
+  }
   const [showMoreReasoning, setShowMoreReasoning] = useState(false)
   const [effortsPopoverOpen, setEffortsPopoverOpen] = useState(false)
   const [submittedOnce, setSubmittedOnce] = useState(false)
@@ -140,7 +146,7 @@ export function CreateModelDialog({
   if (currentSessionKey !== prevSessionKey) {
     setPrevSessionKey(currentSessionKey)
     if (open) {
-      setForm(buildInitialModelForm(editingModel))
+      setForm(() => buildInitialModelForm(editingModel))
       setShowMoreReasoning(false)
       setEffortsPopoverOpen(false)
       setSubmittedOnce(false)
@@ -166,6 +172,7 @@ export function CreateModelDialog({
       ? m.models_maxOutputTokensMin()
       : ''
   const modelIdError = !form.modelId.trim() ? m.models_modelIdRequired() : ''
+  const shownModelIdError = fieldErrors.modelId || (submittedOnce ? modelIdError : '')
 
   const { pending, run, isRunning } = useFormAction<'save'>()
   const isSaving = pending !== null
@@ -220,6 +227,7 @@ export function CreateModelDialog({
   function handleSubmit(event: FormEvent) {
     event.preventDefault()
     setSubmittedOnce(true)
+    setFieldErrors({})
     if (canSubmit) return run('save', saveModel)
   }
 
@@ -260,7 +268,9 @@ export function CreateModelDialog({
       }
       if (isActive()) onOpenChange(false)
     } catch (error) {
-      toastApiError(error, m.common_saveFailed())
+      const matched = matchFieldErrors(error, m)
+      setFieldErrors(matched)
+      if (Object.keys(matched).length === 0) toastApiError(error, m.common_saveFailed())
     }
   }
 
@@ -282,14 +292,14 @@ export function CreateModelDialog({
               <FieldStack
                 label={m.models_model()}
                 htmlFor="create-model-model-id"
-                error={submittedOnce ? modelIdError : undefined}
+                error={shownModelIdError || undefined}
               >
                 <Input
                   id="create-model-model-id"
                   type="text"
                   value={form.modelId}
                   placeholder={m.models_modelPlaceholder()}
-                  invalid={submittedOnce && Boolean(modelIdError)}
+                  invalid={Boolean(shownModelIdError)}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, modelId: event.target.value }))
                   }
@@ -306,11 +316,13 @@ export function CreateModelDialog({
                   </span>
                 }
                 htmlFor="create-model-name"
+                error={fieldErrors.modelName}
               >
                 <Input
                   id="create-model-name"
                   type="text"
                   value={form.name}
+                  invalid={Boolean(fieldErrors.modelName)}
                   placeholder={m.models_displayNamePlaceholder()}
                   onChange={(event) =>
                     setForm((prev) => ({ ...prev, name: event.target.value }))
@@ -478,7 +490,7 @@ export function CreateModelDialog({
                   </span>
                 }
                 htmlFor="create-model-context-window"
-                error={contextWindowError || undefined}
+                error={contextWindowError || fieldErrors.contextWindow}
               >
                 <NumberField
                   id="create-model-context-window"
@@ -486,7 +498,7 @@ export function CreateModelDialog({
                   min={1}
                   showSteppers={false}
                   format={{ useGrouping: false }}
-                  invalid={Boolean(contextWindowError)}
+                  invalid={Boolean(contextWindowError || fieldErrors.contextWindow)}
                   placeholder={m.models_contextWindowPlaceholder()}
                   onValueChange={(nextVal) =>
                     setForm((prev) => ({ ...prev, contextWindow: nextVal }))
@@ -504,7 +516,7 @@ export function CreateModelDialog({
                   </span>
                 }
                 htmlFor="create-model-max-output-tokens"
-                error={maxOutputTokensError || undefined}
+                error={maxOutputTokensError || fieldErrors.maxOutputTokens}
               >
                 <NumberField
                   id="create-model-max-output-tokens"
@@ -512,7 +524,7 @@ export function CreateModelDialog({
                   min={1}
                   showSteppers={false}
                   format={{ useGrouping: false }}
-                  invalid={Boolean(maxOutputTokensError)}
+                  invalid={Boolean(maxOutputTokensError || fieldErrors.maxOutputTokens)}
                   placeholder={m.models_maxOutputTokensPlaceholder()}
                   onValueChange={(nextVal) =>
                     setForm((prev) => ({ ...prev, maxOutputTokens: nextVal }))

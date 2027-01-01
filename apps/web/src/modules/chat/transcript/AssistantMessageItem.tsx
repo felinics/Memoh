@@ -60,7 +60,7 @@ type GroupedAssistantItem =
 function resolveNoticeContent(block: NoticeBlock, m: Messages): string {
   const code = block.name?.trim()
   if (code) {
-    const localized = lookupErrorMessage(code, block.args, undefined, m)
+    const localized = lookupErrorMessage(code, m)
     if (localized) return localized
   }
   return typeof block.content === 'string' ? block.content : ''
@@ -246,7 +246,7 @@ function ErrorCalloutBlock({
   const title = resolveErrorTitle(code, m)
   const rawContent = typeof block.content === 'string' ? block.content : ''
   const description = code
-    ? (lookupErrorMessage(code, block.args, undefined, m) ?? (rawContent.trim() || m.errors_internal()))
+    ? (lookupErrorMessage(code, m) ?? (rawContent.trim() || m.errors_internal()))
     : rawContent
 
   const errorTarget = resolveErrorTargetDescriptor(code, m)

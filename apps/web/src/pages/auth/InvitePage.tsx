@@ -112,9 +112,6 @@ function extractTeamInfo(team: unknown): { id: string; name: string } {
 function invitationErrorMessage(error: unknown, fallback: string, m: Messages): string {
   if (error instanceof WorkspaceAccountChangedError) return m.auth_accountChangedSubtitle()
   if (isPlatformApiErrorReason(error, 'ACCOUNT_CHANGED')) return m.auth_accountChangedTitle()
-  if (isPlatformApiErrorReason(error, 'TEAM_SEAT_LIMIT_REACHED')) {
-    return m.inviteAccept_teamMemberLimitReached()
-  }
   return formatLocalizedApiError(error, fallback, { prefixFallback: true, m }).message
 }
 

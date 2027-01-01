@@ -80,7 +80,7 @@ const {
     auth_deviceNativeDenied: () => 'Device sign-in request denied.',
     common_reloadPage: () => 'Reload page',
     common_loadFailed: () => 'Load failed',
-    common_networkError: () => 'Network error',
+    auth_deviceDecisionFailed: () => 'Decision not submitted',
     credential_scope_iam_self_read: () => 'Read own profile & teams',
     credential_scope_workspace_use: () => 'Use workspaces',
   },

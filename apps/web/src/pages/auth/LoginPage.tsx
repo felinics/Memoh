@@ -22,7 +22,6 @@ import { toast } from 'sonner'
 import {
   INVITE_TOKEN_STORAGE_KEY,
   OAUTH_SIGNIN_PENDING_KEY,
-  apiErrorReason,
   authKeys,
   confirmCredentialLogin,
   type CredentialLoginResult,
@@ -51,7 +50,7 @@ import {
   redirectWindowLocation,
 } from '@/infra/browser-host'
 import { showGoogleOneTap } from '@/infra/google-one-tap'
-import { getMessages, toApiLocale, useLocale, useMessages, type Messages } from '@/infra/i18n'
+import { getMessages, toApiLocale, useLocale, useMessages } from '@/infra/i18n'
 import { useMobileBackHandler } from '@/infra/mobile-back-stack'
 import { safeSessionGet, safeSessionRemove, safeSessionSet } from '@/infra/tab-storage'
 import { ErrorCorrelation } from '@/shared/errors'
@@ -61,6 +60,7 @@ import {
   formatLocalizedApiError,
   toastApiError,
 } from '@/shared/feedback/toast-error'
+import { lookupErrorMessage } from '@/shared/i18n/error-messages'
 import { LanguageSelect } from '@/shared/i18n/LanguageSelect'
 import { clearPendingReturnTo, consumeSignInReturnTo, markAppEntryAnimation, resolveReturnTo } from '@/shared/routing'
 import { useTheme } from '@/shared/theme'
@@ -140,45 +140,13 @@ function isPendingApprovalPayload(payload: Record<string, unknown>): boolean {
   return status === 'USER_STATUS_PENDING_APPROVAL' || status === 'pending_approval'
 }
 
-function extractErrorReason(error: unknown): string {
-  return (apiErrorReason(error) ?? parseApiError(error).code ?? '').toUpperCase()
-}
-
-function formatOAuthReason(reason: string, m: Messages): string {
-  switch (reason.toLowerCase()) {
-    case 'iam.oauth_canceled':
-    case 'denied':
-      return m.auth_oauthCallback_reasons_denied()
-    case 'iam.oauth_unavailable':
-    case 'provider_unavailable':
-      return m.auth_oauthCallback_reasons_provider_unavailable()
-    case 'exchange_failed':
-      return m.auth_oauthCallback_reasons_exchange_failed()
-    case 'iam.oauth_invalid_state':
-    case 'state_invalid':
-      return m.auth_oauthCallback_reasons_state_invalid()
-    case 'iam.user_inactive':
-    case 'account_inactive':
-      return m.auth_oauthCallback_reasons_account_inactive()
-    case 'iam.oauth_link_required':
-    case 'link_required':
-      return m.auth_oauthCallback_reasons_link_required()
-    case 'login_disabled':
-      return m.errors_LOGIN_DISABLED()
-    default:
-      return m.auth_oauthCallback_failed()
-  }
-}
-
 function isMacDesktopHost(): boolean {
   if (typeof navigator === 'undefined') return false
   return getBrowserHost().kind === 'desktop' && /Mac/i.test(navigator.userAgent)
 }
 
 function noticeFromReason(reason: string): NoticeKind | null {
-  if (reason === 'ACCOUNT_PENDING_APPROVAL') return 'pending'
-  if (reason === 'REGISTRATION_DISABLED' || reason === 'IAM.REGISTRATION_DISABLED') return 'closed'
-  return null
+  return reason === 'iam.registration_disabled' ? 'closed' : null
 }
 
 export function LoginPage() {
@@ -236,7 +204,7 @@ export function LoginPage() {
   const loginQueryKey = loginCallback
     ? `${loginCallback}:${oauthReason}:${queryMfaToken}:${oauthRequestId}:${oauthTraceId}`
     : ''
-  const queryNoticeKind = loginCallback === 'error' ? noticeFromReason(oauthReason.toUpperCase()) : null
+  const queryNoticeKind = loginCallback === 'error' ? noticeFromReason(oauthReason) : null
 
   const [storedInvite] = useState(() => (safeSessionGet(INVITE_TOKEN_STORAGE_KEY) ?? '').trim())
   const invited = /^\/invite(?:\/accept)?\/?$/.test(resolveReturnTo(queryReturnTo)) && !!storedInvite
@@ -443,7 +411,7 @@ export function LoginPage() {
 
     if (loginCallback === 'error' && !queryNoticeKind) {
       const currentMessages = getMessages()
-      const errorMessage = formatOAuthReason(oauthReason, currentMessages)
+      const errorMessage = lookupErrorMessage(oauthReason, currentMessages) ?? currentMessages.auth_oauthCallback_failed()
       const correlationText = formatErrorCorrelationText(
         {
           requestId: oauthRequestId || undefined,
@@ -699,15 +667,9 @@ export function LoginPage() {
       handleAuthPayload(result)
     } catch (error) {
       if (attempt.signal.aborted) return
-      const reason = extractErrorReason(error)
-      const notice = noticeFromReason(reason)
-      if (reason === 'SESSION_NOT_CONFIRMED') {
-        setCooldown(null)
-        clearCredentials()
-        toast.error(m.auth_sessionCheckFailed())
-      } else if (notice) {
-        await finishWithNotice(notice, attempt.signal)
-      } else onError(error)
+      const notice = noticeFromReason(parseApiError(error).code)
+      if (notice) await finishWithNotice(notice, attempt.signal)
+      else onError(error)
     } finally {
       signInRequest.current = null
       if (pendingUserId !== null) setCheckingSession(false)
@@ -817,14 +779,16 @@ export function LoginPage() {
         showCode(result.retryAfterSeconds)
       },
       onError: (error) => {
-        const reason = extractErrorReason(error)
+        const { code: reason, retryAfterMs } = parseApiError(error)
         const notice = noticeFromReason(reason)
         if (notice) return showNotice(notice)
-        if (reason === 'LOGIN_CODE_SEND_TOO_FREQUENT') {
-          showCode(60)
+        // The code step is unusable without a challenge from an earlier send.
+        const codeSent = sendingAgain || (challengeId !== '' && sentTo === trimmed)
+        if (reason === 'iam.rate_limited' && retryAfterMs && codeSent) {
+          showCode(Math.ceil(retryAfterMs / 1000))
           return
         }
-        toastApiError(error, reason === 'INVALID_ARGUMENT' ? m.auth_unified_invalidEmail() : m.auth_unified_sendFailed())
+        toastApiError(error, reason === 'iam.invalid_input' ? m.auth_unified_invalidEmail() : m.auth_unified_sendFailed())
       },
     })
   }
@@ -857,11 +821,16 @@ export function LoginPage() {
       (signal) => verifyEmailCode.mutateAsync({ email: sentTo, code: candidate, challengeId, inviteToken, signal }),
       (error) => {
         setCode('')
-        const reason = extractErrorReason(error)
-        if (reason === 'LOGIN_CODE_INVALID' || reason === 'IAM.OTP_INVALID') setInvalidCode(true)
+        const reason = parseApiError(error).code
+        if (reason === 'iam.otp_invalid' || reason === 'iam.otp_challenge_not_found') setInvalidCode(true)
         else toastApiError(error, m.auth_loginFailed())
       },
     )
+  }
+
+  function handleMfaError(error: unknown, fallback: string) {
+    if (parseApiError(error).code === 'iam.mfa_expired') goBack()
+    toastApiError(error, fallback)
   }
 
   async function handleVerifyMfa(codeOverride?: string) {
@@ -879,13 +848,7 @@ export function LoginPage() {
       }),
       (error) => {
         setMfaCode('')
-        const reason = extractErrorReason(error)
-        if (reason === 'INVALID_CREDENTIALS' || reason === 'MFA_NOT_ENABLED') {
-          goBack()
-          toast.error(m.auth_unified_mfaExpired())
-          return
-        }
-        toastApiError(error, m.auth_unified_invalidMfa())
+        handleMfaError(error, m.auth_unified_invalidMfa())
       },
     )
     verifyMfa.reset()
@@ -1006,7 +969,15 @@ export function LoginPage() {
             const agreements = current.map(({ type, version }) => ({ type, version }))
             void submitCredential(signal => pendingSignup ? finishSignup(agreements, signal)
               : passwordLogin.mutateAsync({ identifier, password, signal, agreements, inviteToken }),
-            error => toastApiError(error, m.auth_registerFailed()))
+            error => {
+              const reason = parseApiError(error).code
+              if (reason === 'iam.legal_acceptance_required') void (pendingSignup ? signup : authConfigQuery).refetch()
+              if (reason === 'iam.signup_ticket_invalid') {
+                setPendingSignup(false)
+                router.history.replace('/login')
+              }
+              toastApiError(error, m.auth_registerFailed())
+            })
           }}
         />
       )}
@@ -1478,7 +1449,7 @@ export function LoginPage() {
                 {methods.includes('passkey') && supportsWebAuthn() && (
                   <Button type="button" variant="secondary" className="login-oauth-btn w-full" disabled={busy} onClick={() => void submitCredential(
                     signal => verifyMfa.mutateAsync({ method: 'passkey', mfa_token: mfaToken, signal }),
-                    error => toastApiError(error, m.auth_unified_invalidMfa()),
+                    error => handleMfaError(error, m.errors_iam_passkey_invalid()),
                   )}>{m.auth_passkey()}</Button>
                 )}
                 <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">

@@ -14,7 +14,7 @@ import {
 } from '@/data'
 import { getLocationHref, replaceLocationHash } from '@/infra/browser-host'
 import { type Messages, useMessages } from '@/infra/i18n'
-import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
+import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
 import { buildSettingsHash } from '@/shared/routing'
 import { AuthFullscreenLayout } from './AuthFullscreenLayout'
 
@@ -270,7 +270,6 @@ function ProviderConfirmation({ scope }: { scope: string }) {
       setCreating(false)
       const view = formatLocalizedApiError(error, m.providerConnect_createFailed())
       setSubmitError(view.message)
-      toastApiError(error, m.providerConnect_createFailed())
     }
   }
 

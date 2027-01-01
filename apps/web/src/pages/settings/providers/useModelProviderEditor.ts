@@ -18,13 +18,13 @@ import { useFormAction } from '@/shared/settings/useFormAction'
 import {
   asProviderTestProbeResult,
   extractUpstreamError,
-  resolveProbeFailureText,
   type ProviderRecord,
   type ProviderTestProbeResult,
 } from './gallery-sections'
 import type { ModelsDetailViewProps } from './ModelsDetailView'
 import { isLocalEndpoint } from './endpoint'
 import { useProviderDraft } from './useProviderDraft'
+import { matchFieldErrors, type FieldErrors } from './field-errors'
 import { appliedCatalogRefresh } from './useProviderModelCatalog'
 import { useProviderViewActive } from './useProviderViewActive'
 import type { ProviderInput, ProviderUpdate } from '@/data/chat/provider-api'
@@ -39,6 +39,7 @@ export function useModelProviderEditor({
   const remove = useDeleteProviderMutation()
   const syncProvider = useSyncProviderMutation()
   const { pending, run } = useFormAction<'save' | 'enable' | 'delete'>()
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const editLoading = pending !== null || create.isPending || update.isPending
 
   async function createRecord(body: ProviderInput) {
@@ -59,7 +60,14 @@ export function useModelProviderEditor({
     if (isActive()) onProviderChange(saved)
   }
 
+  function reportSaveError(error: unknown) {
+    const matched = matchFieldErrors(error, m)
+    setFieldErrors(matched)
+    if (Object.keys(matched).length === 0) toastApiError(error, m.common_saveFailed())
+  }
+
   async function saveProvider(payload: ProviderInput) {
+    setFieldErrors({})
     try {
       let imported = true
       const saved = await run('save', async () => {
@@ -71,13 +79,13 @@ export function useModelProviderEditor({
       })
       return saved && imported
     } catch (error) {
-      if (isActive()) toastApiError(error, m.common_saveFailed())
+      if (isActive()) reportSaveError(error)
       return false
     }
   }
 
   const manual = useModelConfiguration({
-    provider, editLoading, isActive, saveProvider, onDirtyChange,
+    provider, editLoading, isActive, saveProvider, onDirtyChange, fieldErrors, setFieldErrors,
   })
 
   async function toggleEnable(next: boolean) {
@@ -92,7 +100,7 @@ export function useModelProviderEditor({
     } catch (error) {
       if (!isActive()) return
       if (provider.id || next) onProviderChange(provider)
-      toastApiError(error, m.common_saveFailed())
+      reportSaveError(error)
     }
   }
 
@@ -140,6 +148,8 @@ interface ConfigurationOptions {
   isActive: () => boolean
   saveProvider: (payload: ProviderInput) => Promise<boolean>
   onDirtyChange?: (dirty: boolean) => void
+  fieldErrors: FieldErrors
+  setFieldErrors: (errors: FieldErrors) => void
 }
 
 interface TestState {
@@ -159,7 +169,7 @@ const EMPTY_TEST_STATE: TestState = {
 }
 
 function useModelConfiguration({
-  provider, editLoading, isActive, saveProvider, onDirtyChange,
+  provider, editLoading, isActive, saveProvider, onDirtyChange, fieldErrors, setFieldErrors,
 }: ConfigurationOptions) {
   const m = useMessages()
   const testProviderMutation = useTestProviderMutation()
@@ -196,6 +206,7 @@ function useModelConfiguration({
 
   function updateEndpoint(key: 'clientType' | 'baseUrl' | 'apiKey', value: string) {
     draft.setField(key, value)
+    setFieldErrors({})
     setTestState(EMPTY_TEST_STATE)
   }
 
@@ -234,7 +245,7 @@ function useModelConfiguration({
         finish({
           loading: false,
           result: probe,
-          error: resolveProbeFailureText(probe, 'provider', getMessages()),
+          error: getMessages().errors_llmrequests_upstream_failed(),
           upstreamError: extractUpstreamError(probe),
           errorDetails: apiErrorCorrelation(raw),
         })
@@ -264,19 +275,22 @@ function useModelConfiguration({
     const disabled = editLoading
     const showErrors = hasChanges || !isDraft
     const inputs: FormInput[] = [
-      form.field('name', m.common_name(), name, draft.setName, {
-        disabled, hint: m.common_namePlaceholder(), error: showErrors ? nameError : undefined,
+      form.field('name', m.common_name(), name, value => {
+        draft.setName(value)
+        setFieldErrors({})
+      }, {
+        disabled, hint: m.common_namePlaceholder(), error: fieldErrors.name ?? (showErrors ? nameError : undefined),
       }),
       form.choice('type', m.provider_clientType(), fields.clientType, LLM_CLIENT_TYPE_LIST,
         value => updateEndpoint('clientType', value), {
           disabled, hint: m.models_clientTypePlaceholder(), error: showErrors ? clientTypeError : undefined,
         }),
       form.field('url', m.provider_url(), fields.baseUrl, value => updateEndpoint('baseUrl', value), {
-        disabled, format: 'url', hint: m.provider_urlPlaceholder(), error: showErrors ? baseUrlError : undefined,
+        disabled, format: 'url', hint: m.provider_urlPlaceholder(), error: fieldErrors.baseUrl ?? (showErrors ? baseUrlError : undefined),
       }),
       form.field('key', m.provider_apiKey(), fields.apiKey, value => updateEndpoint('apiKey', value), {
         disabled, format: 'password', hint: hasStoredKey ? '••••••••' : m.provider_apiKeyPlaceholder(),
-        error: showErrors ? apiKeyError : undefined,
+        error: fieldErrors.apiKey ?? (showErrors ? apiKeyError : undefined),
       }),
     ]
     const notice = provider.id && hasChanges ? m.provider_saveBeforeTest() : undefined

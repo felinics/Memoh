@@ -199,7 +199,7 @@ function PatDeviceConsent({ initialCode, userId, account, session }: DeviceConse
     },
     onError: (error, { signal }) => {
       if (!signal.aborted && !sessionInvalid(error) && !(error instanceof AuthorizationExpiredError)) {
-        toastApiError(error, m.common_networkError())
+        toastApiError(error, m.auth_deviceDecisionFailed())
       }
     },
     onSettled: () => { pending.current = null },
@@ -320,7 +320,7 @@ function NativeDeviceConsent({ initialCode, userId, account, session }: DeviceCo
     },
     onError: (error, { signal }) => {
       if (!signal.aborted && !sessionInvalid(error) && !(error instanceof AuthorizationExpiredError)) {
-        toastApiError(error, m.common_networkError())
+        toastApiError(error, m.auth_deviceDecisionFailed())
       }
     },
     onSettled: () => { pending.current = null },

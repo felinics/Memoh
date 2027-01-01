@@ -23,7 +23,6 @@ import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
 import {
   asProviderTestProbeResult,
   extractUpstreamError,
-  resolveProbeFailureText,
   type ModelRecord,
   type ProviderTestProbeResult,
 } from './gallery-sections'
@@ -81,7 +80,7 @@ export function ModelItemRow({
       const probe = asProviderTestProbeResult(raw)
       setTestResult(probe)
       if (probe && probe.status !== 'ok') {
-        setTestError(resolveProbeFailureText(probe, 'model', getMessages()))
+        setTestError(getMessages().models_testFailed())
         setTestUpstreamError(extractUpstreamError(probe))
       }
     } catch (error) {

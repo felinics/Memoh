@@ -15,7 +15,6 @@ import {
   fetchTeams,
   invalidateAccessSessionCache,
   isApiErrorCode,
-  isPlatformApiErrorReason,
   normalizeTeamRole,
   useCreateTeamMutation,
   useCurrentTeamId,
@@ -247,12 +246,11 @@ function SetupSession({ searchStr }: { searchStr: string }) {
         )
         return
       }
-      if (isApiErrorCode(error, 'iam.tenant_slug_taken') || isPlatformApiErrorReason(error, 'TEAM_SLUG_TAKEN')) {
+      if (isApiErrorCode(error, 'iam.tenant_slug_taken')) {
         setSlugTaken(true)
         return
       }
-      if (activeEdition.authProvider.isTeamLimitError?.(error) || isApiErrorCode(error, 'iam.tenant_limit_exceeded')
-        || isPlatformApiErrorReason(error, 'FREE_TEAM_LIMIT_REACHED')) {
+      if (activeEdition.authProvider.isTeamLimitError?.(error) || isApiErrorCode(error, 'iam.tenant_forbidden')) {
         setFreeLimitError(error)
         return
       }

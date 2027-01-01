@@ -36,7 +36,6 @@ export interface MemohError extends ErrorCorrelation {
 
 export interface PlatformError extends ErrorCorrelation {
   reason: string
-  subkey?: string
   args: Record<string, unknown>
   message?: string
   status?: number
@@ -47,7 +46,6 @@ export interface ApiErrorView extends ErrorCorrelation {
   message: string
   code?: string
   reason?: string
-  subkey?: string
   args?: Record<string, unknown>
   status?: number
 }
@@ -61,7 +59,6 @@ export class UserFacingError extends Error {
 
 export interface PlatformApiErrorOptions extends ErrorCorrelation {
   reason?: string
-  subkey?: string
   args?: Record<string, unknown>
   body?: unknown
 }
@@ -69,7 +66,6 @@ export interface PlatformApiErrorOptions extends ErrorCorrelation {
 export class PlatformApiError extends Error implements ErrorCorrelation {
   readonly status: number
   readonly reason?: string
-  readonly subkey?: string
   readonly args: Record<string, unknown>
   readonly body?: unknown
   requestId?: string
@@ -80,7 +76,6 @@ export class PlatformApiError extends Error implements ErrorCorrelation {
     this.name = 'PlatformApiError'
     this.status = status
     this.reason = options.reason
-    this.subkey = options.subkey
     this.args = options.args ?? {}
     this.body = options.body
     this.requestId = options.requestId
@@ -90,13 +85,6 @@ export class PlatformApiError extends Error implements ErrorCorrelation {
 
 export function isPlatformApiErrorReason(error: unknown, reason: string): boolean {
   return error instanceof PlatformApiError && error.reason === reason
-}
-
-export const REASON_SUBKEY_ARG: Readonly<Record<string, string>> = {
-  PAYMENT_DECLINED: 'decline_reason',
-  PAYMENT_PROVIDER_NOT_ALLOWED: 'constraint',
-  SUBSCRIPTION_REWARD_WALLET_UNAVAILABLE: 'cause',
-  SUBSCRIPTION_INVALID_ARGUMENT: 'reason',
 }
 
 const API_ERROR_FAULTS: readonly ApiErrorFault[] = ['client', 'server', 'dependency', 'canceled']
@@ -186,43 +174,13 @@ function readStatus(record: ErrorRecord): number | undefined {
   return undefined
 }
 
-function normalizeSubkeyToken(value: unknown): string {
-  if (typeof value !== 'string' && typeof value !== 'number') return ''
-  return String(value)
-    .trim()
-    .toUpperCase()
-    .replace(/[^A-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-}
-
-function hasPresentArg(value: unknown): boolean {
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (typeof value === 'string') return value.trim().length > 0
-  return false
-}
-
-export function resolvePlatformErrorSubkey(
-  reason: string,
-  args: Record<string, unknown>,
-): string | undefined {
-  if (reason === 'PROMOTION_CODE_MIN_SUBTOTAL_NOT_MET') {
-    return hasPresentArg(args.min_amount) ? 'WITH_AMOUNT' : undefined
-  }
-  const subkeyArg = REASON_SUBKEY_ARG[reason]
-  if (!subkeyArg) return undefined
-  const token = normalizeSubkeyToken(args[subkeyArg])
-  return token || undefined
-}
-
 function platformErrorOf(record: ErrorRecord): PlatformError | null {
   if (typeof record.code === 'string') {
     const reason = platformCode(record.code)
     if (!reason) return null
     const args = asRecord(record.args) ?? {}
-    const subkey = resolvePlatformErrorSubkey(reason, args)
     return {
       reason,
-      ...(subkey ? { subkey } : {}),
       args,
       message: trimmedString(record.detail) || undefined,
       requestId: trimmedString(record.request_id) || undefined,
@@ -236,10 +194,8 @@ function platformErrorOf(record: ErrorRecord): PlatformError | null {
   if (!reason) return null
   const metadata = asRecord(record.metadata) ?? {}
   const args = Object.fromEntries(Object.entries(metadata).filter(([key]) => !CORRELATION_KEYS.has(key)))
-  const subkey = resolvePlatformErrorSubkey(reason, args)
   return {
     reason,
-    ...(subkey ? { subkey } : {}),
     args,
     message: trimmedString(record.message) || undefined,
     requestId: trimmedString(metadata.request_id) || undefined,
@@ -261,10 +217,6 @@ export function parsePlatformError(error: unknown): PlatformError | null {
     if (parsed) return parsed
   }
   return null
-}
-
-export function apiErrorReason(error: unknown): string | undefined {
-  return parsePlatformError(error)?.reason
 }
 
 export function apiErrorCorrelation(error: unknown): ErrorCorrelation {
@@ -350,7 +302,7 @@ export function apiErrorStatus(error: unknown): number | undefined {
   return undefined
 }
 
-export function apiErrorFault(error: unknown): ApiErrorFault | undefined {
+function apiErrorFault(error: unknown): ApiErrorFault | undefined {
   for (const record of collectErrorRecords(error)) {
     const fault = readFault(record)
     if (fault) return fault
@@ -428,7 +380,6 @@ export function resolveApiError(
     message: resolveApiErrorMessage(error, fallback, options),
     code: memoh?.code,
     reason: platform?.reason,
-    ...(platform?.subkey ? { subkey: platform.subkey } : {}),
     ...(args && Object.keys(args).length > 0 ? { args } : {}),
     status: apiErrorStatus(error),
     ...apiErrorCorrelation(error),
@@ -466,7 +417,6 @@ export function platformApiError(
   )
   return new PlatformApiError(response.status, message || fallback, {
     reason: parsed?.reason,
-    subkey: parsed?.subkey,
     args: parsed?.args,
     body,
     ...correlation,

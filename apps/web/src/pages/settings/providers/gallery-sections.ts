@@ -1,6 +1,4 @@
 import type { ModelSource, useModelsQuery } from '@/data'
-import { getMessages, type Messages } from '@/infra/i18n'
-import { lookupErrorMessage } from '@/shared/i18n/error-messages'
 
 export interface ProviderRecord {
   readonly id?: string
@@ -58,8 +56,6 @@ export function avatarInitials(name: string | null | undefined, fallback = '?'):
 
 export interface ProviderTestProbeResult {
   readonly status?: string
-  readonly reachable?: boolean
-  readonly code?: string
   readonly latency_ms?: number
   readonly args?: Record<string, unknown>
 }
@@ -67,29 +63,6 @@ export interface ProviderTestProbeResult {
 export function asProviderTestProbeResult(value: unknown): ProviderTestProbeResult | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   return value as ProviderTestProbeResult
-}
-
-export function resolveProbeFailureText(
-  result: ProviderTestProbeResult | null,
-  kind: 'provider' | 'model',
-  m: Messages = getMessages(),
-): string {
-  if (kind === 'model' && result?.status === 'model_not_supported') {
-    return m.models_testModelNotSupported()
-  }
-  if (result?.code) {
-    const localized = lookupErrorMessage(
-      result.code,
-      result.args as Record<string, string | number> | undefined,
-      undefined,
-      m,
-    )
-    if (localized) return localized
-  }
-  if (kind === 'provider') {
-    return result?.reachable === false ? m.provider_unreachable() : m.provider_testFailed()
-  }
-  return m.models_testFailed()
 }
 
 export function extractUpstreamError(value: unknown): string {

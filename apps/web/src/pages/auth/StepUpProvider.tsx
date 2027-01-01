@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { accountClient, performPasskeyAssertion, StepUpContext, supportsWebAuthn } from '@/data/v2'
 import { onBrowserSessionChange } from '@/data/account/browser-session'
 import { useMessages } from '@/infra/i18n'
+import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
 
 type Challenge = Awaited<ReturnType<typeof accountClient.beginStepUp>>
 
@@ -66,7 +67,7 @@ function Verification({ challenge, finish }: { challenge: Challenge; finish: (ok
   const [challengeId, setChallengeId] = useState(challenge.challengeId)
   const [value, setValue] = useState('')
   const [busy, setBusy] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failure, setFailure] = useState('')
   const email = method === 'email_otp'
   const password = method === 'password'
   const label = (name: string) => name === 'password' ? m.auth_password()
@@ -75,7 +76,7 @@ function Verification({ challenge, finish }: { challenge: Challenge; finish: (ok
   async function submit(passkey: boolean) {
     if (busy) return
     setBusy(true)
-    setFailed(false)
+    setFailure('')
     try {
       if (passkey) {
         const start = await accountClient.beginPasskeyStepUp({})
@@ -94,8 +95,13 @@ function Verification({ challenge, finish }: { challenge: Challenge; finish: (ok
         })
       }
       finish(true)
-    } catch {
-      setFailed(true)
+    } catch (error) {
+      const fallback = passkey ? m.errors_iam_passkey_invalid()
+        : password ? m.errors_INVALID_PASSWORD()
+          : email && !challengeId ? m.auth_unified_sendFailed() : m.auth_unified_invalidCode()
+      setFailure(parseApiError(error).code === 'iam.otp_challenge_not_found'
+        ? fallback
+        : formatLocalizedApiError(error, fallback, { m }).message)
     } finally {
       setBusy(false)
     }
@@ -115,12 +121,12 @@ function Verification({ challenge, finish }: { challenge: Challenge; finish: (ok
             <Button key={item} type="button" variant="secondary" disabled={busy} onClick={() => {
               setMethod(item)
               setValue('')
-              setFailed(false)
+              setFailure('')
             }}>{label(item)}</Button>
           ))}
         </form>}
         {challenge.methods.includes('passkey') && <Button disabled={busy || !supportsWebAuthn()} onClick={() => void submit(true)}>{m.auth_passkey()}</Button>}
-        {failed && <p role="alert">{m.auth_unified_invalidCode()}</p>}
+        {failure && <p role="alert">{failure}</p>}
         <DialogFooter><Button variant="secondary" onClick={() => finish(false)}>{m.common_cancel()}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
