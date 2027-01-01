@@ -2037,6 +2037,56 @@ fn malformed_watch_and_invalid_admission_never_lose_recovery_plan() {
 }
 
 #[test]
+fn rate_limited_input_respects_the_shared_receipt_contract() {
+    let fixture: Value = serde_json::from_str(include_str!("fixtures/submission.json")).unwrap();
+    assert_eq!(fixture["conversationId"], CHAT);
+    assert_eq!(fixture["messageId"], FIRST);
+    for case in fixture["cases"].as_array().unwrap() {
+        let mut c = new_chat();
+        let receipt = case["receipt"].as_str().unwrap();
+        let mut fields = Vec::new();
+        if !receipt.is_empty() {
+            fields.push(("admitted_conversation_id", CHAT));
+            fields.push(("admitted_message_id", receipt));
+        }
+        let error = detail(
+            "resource_exhausted",
+            case["code"].as_str().unwrap(),
+            &fields,
+        );
+        let status = u16::try_from(case["status"].as_u64().unwrap()).unwrap();
+        let result = c.reject(first_input("m", "first"), status, error);
+        let view = c.act("view");
+        match case["expected"].as_str().unwrap() {
+            "admitted" => {
+                result.assert_message_id(FIRST);
+                assert_eq!(result["admitted"], true);
+                assert!(view["recoverable"].is_null());
+            }
+            "rejected" => {
+                assert!(result.get("request").is_none());
+                assert_eq!(view["recoverable"], "first");
+                assert_eq!(view["recoverableId"], FIRST);
+            }
+            other => panic!("unexpected outcome {other}"),
+        }
+    }
+}
+
+#[test]
+fn rate_limited_append_recovers_input_without_replaying_or_interrupting_the_owner() {
+    let (mut c, watch) = running_turn();
+    c.exchange("history", state_only(&appendable(initialized("1"))));
+    let join = c.send_text(SECOND, "also");
+    let result = c.http_error(&join, 429, "resource_exhausted");
+    assert!(result.get("request").is_none());
+    let view = c.act("view");
+    assert_eq!(view["recoverable"], "also");
+    assert_eq!(view["recoverableId"], SECOND);
+    c.assert_active(&watch, true);
+}
+
+#[test]
 fn rate_limit_uses_server_delay_without_repeating_a_write() {
     let (mut c, watch) = running_turn();
     let detail = ErrorDetail {

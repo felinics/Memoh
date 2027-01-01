@@ -341,6 +341,25 @@ export function transcript(rows: ChatRow[], head: ConversationView | null | unde
   return items
 }
 
+/** Only explicit rejection ends a write without observing its original message ID. */
+export function submissionFailure(error: unknown, conversationId: string, messageId: string) {
+  const { kind, code, metadata } = parseApiError(error)
+  if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
+    return { admitted: true, dispatchId: messageId }
+  }
+  if (
+    code === 'agentcore.wakeup_enqueue_failed' ||
+    kind === 'network' ||
+    kind === 'timeout' ||
+    kind === 'dependency' ||
+    kind === 'internal' ||
+    kind === 'canceled'
+  ) {
+    return { admitted: false }
+  }
+  throw error
+}
+
 type ControlSubmission = {
   action: ChatAction;
   messageId: string;
@@ -655,23 +674,7 @@ export function useChatTurn(
         )
         return { admitted: admission.conversationId === conversationId && admission.messageId === messageId }
       } catch (error) {
-        // Lost, cancelled and mismatched responses leave admission unknown.
-        // Only an explicit rejection ends the command without observing its ID.
-        const { kind, code, metadata } = parseApiError(error)
-        if (metadata.admitted_conversation_id === conversationId && metadata.admitted_message_id === messageId) {
-          return { admitted: true, dispatchId: messageId }
-        }
-        if (
-          code === 'agentcore.wakeup_enqueue_failed' ||
-          kind === 'network' ||
-          kind === 'timeout' ||
-          kind === 'dependency' ||
-          kind === 'internal' ||
-          kind === 'canceled'
-        ) {
-          return { admitted: false }
-        }
-        throw error
+        return submissionFailure(error, conversationId, messageId)
       }
     },
   })

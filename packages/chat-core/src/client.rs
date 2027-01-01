@@ -885,7 +885,10 @@ impl Client {
         if pending.operation.is_some() {
             return Ok(failure.result(status));
         }
-        if status == 429 || code == "rate_limited" || code.ends_with(".rate_limited") {
+        // Writes must resolve their receipt or restore the input, even when reads would back off.
+        if pending.method != "SubmitControl"
+            && (status == 429 || code == "rate_limited" || code.ends_with(".rate_limited"))
+        {
             let plan = match pending.method {
                 "WatchTurn" => self.reconnect(),
                 "GetConversation" if self.page.reads < 4 => self.retry_history(pending.older),

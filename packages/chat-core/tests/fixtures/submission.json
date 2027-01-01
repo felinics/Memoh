@@ -1,0 +1,10 @@
+{
+  "conversationId": "00000000-0000-4000-8000-000000000001",
+  "messageId": "00000000-0000-4000-8000-000000000002",
+  "cases": [
+    { "status": 429, "code": "rate_limited", "receipt": "", "expected": "rejected" },
+    { "status": 400, "code": "agentcore.rate_limited", "receipt": "", "expected": "rejected" },
+    { "status": 429, "code": "rate_limited", "receipt": "00000000-0000-4000-8000-000000000003", "expected": "rejected" },
+    { "status": 429, "code": "rate_limited", "receipt": "00000000-0000-4000-8000-000000000002", "expected": "admitted" }
+  ]
+}

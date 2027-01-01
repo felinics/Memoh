@@ -1,8 +1,34 @@
 import { fromJsonString } from '@bufbuild/protobuf'
-import { AgentStreamService } from '@memoh/api-sdk'
+import { AgentStreamService, MemohApiError } from '@memoh/api-sdk'
 import { expect, it } from 'vitest'
+import submission from '../../../../../packages/chat-core/tests/fixtures/submission.json'
 import scenario from '../../../../../packages/chat-core/tests/fixtures/watch-turn.json'
-import { applyUpdate, preview, subscription } from './chatTurn'
+import { applyUpdate, preview, submissionFailure, subscription } from './chatTurn'
+
+it('distinguishes an explicit receipt from a rejected write under rate limiting', () => {
+  const { conversationId, messageId, cases } = submission
+  for (const { status, code, receipt, expected } of cases) {
+    const error = new MemohApiError({
+      kind: 'resource_exhausted',
+      status,
+      code,
+      metadata: receipt ? { admitted_conversation_id: conversationId, admitted_message_id: receipt } : {},
+      message: '',
+      retryable: true,
+      retryAfterMs: 5200,
+      requestId: null,
+      traceId: null,
+      fieldViolations: [],
+      cause: undefined,
+    })
+    if (expected === 'rejected') {
+      expect(() => submissionFailure(error, conversationId, messageId)).toThrow(error)
+    } else {
+      expect(expected).toBe('admitted')
+      expect(submissionFailure(error, conversationId, messageId)).toEqual({ admitted: true, dispatchId: messageId })
+    }
+  }
+})
 
 it('treats cursors outside the unsigned decimal wire format as opaque', () => {
   for (const offset of scenario.opaqueOffsets) {
