@@ -5,7 +5,7 @@
 `@memohai/desktop` is the Memoh Electron Desktop client for Memoh Cloud or a
 hosted Memoh server. It reuses Vue pages, stores, i18n, API setup, and design
 tokens from `@memohai/web`, but owns the native Electron shell: windows, tray,
-menus, keyboard integration, cache invalidation, preload IPC, and the renderer
+menus, keyboard integration, preload IPC, and the renderer
 bootstrap.
 
 Desktop does not start a local server, package database files, embed Qdrant, or
@@ -68,9 +68,8 @@ The renderer imports web modules through public subpath exports in
 - `@memohai/web/pages/**/*.vue`
 
 Do not import the full web `main.ts`. Desktop has its own bootstrap so it can use
-memory-history routing, provide `DesktopShellKey`, wire native menus into the
-shared command registry, and keep native cache synchronization out of the web
-bundle.
+memory-history routing, provide `DesktopShellKey`, and wire native menus into the
+shared command registry.
 
 Business page routes belong in `apps/web/src/routes.ts`; do not maintain a second
 Desktop page catalog. Desktop adds `/connect` and owns its memory history and
@@ -98,7 +97,7 @@ source aliases just to silence type errors.
 - tray creation and dock/menu focus behavior
 - native menu accelerators
 - external URL handling
-- cache invalidation broadcast
+- attention notifications, badge count, and remote icon loading
 - renderer `/api` proxy target via `MEMOH_DESKTOP_BASE_URL`
 - encrypted Remote Runtime configuration and `RuntimeSession` lifecycle
 
@@ -108,21 +107,18 @@ behavior. Keep it small and typed in both `src/preload/index.ts` and
 
 Current Desktop IPC includes:
 
-- `desktop:server-status`
-- `desktop:runtime-state`
-- `desktop:configure-runtime`
-- `desktop:set-runtime-paused`
-- `desktop:updates:get-info`
-- `desktop:updates:get-state`
-- `desktop:updates:check`
-- `desktop:updates:download`
-- `desktop:updates:install`
-- `desktop:updates:state-changed`
-- `desktop:set-menu-accelerators`
-- `desktop:open-external-url`
-- `desktop:broadcast-invalidate`
-- `window:close-self`
-- `window:ignore-menu-shortcuts`
+- `desktop:server-status`, `desktop:probe-server`, `desktop:connect-server`
+- `desktop:runtime-state`, `desktop:runtime-state-changed`
+- `desktop:configure-runtime`, `desktop:set-runtime-paused`
+- `desktop:updates:get-info`, `get-state`, `check`, `set-auto-update`, `install`,
+  and `desktop:updates:state-changed`
+- `desktop:set-menu-accelerators`, `desktop:set-tray-bots`
+- `desktop:open-external-url`, `desktop:load-remote-icon`
+- `desktop:notify`, `desktop:set-badge-count`
+- `desktop:is-fullscreen`, `desktop:fullscreen-changed`
+- `window:close-self`, `window:ignore-menu-shortcuts`
+
+The authoritative list is `src/preload/index.ts`.
 
 Remote Runtime IPC is intentionally narrower than the SDK: the renderer may
 only read status, pass `{ runtimeId, name, key } | null`, or pause and resume
@@ -135,8 +131,7 @@ arbitrary filesystem/command access, or CLI installation.
 ## Renderer
 
 `src/renderer/src/main.ts` creates the Vue app, installs the reused web plugins,
-sets the SDK base URL from the main-process status, and registers desktop cache
-sync. Authentication belongs to the hosted server flow; the renderer should not
+sets the SDK base URL from the main-process status. Authentication belongs to the hosted server flow; the renderer should not
 inject local auto-login tokens.
 
 `chat/App.vue` provides `DesktopShellKey` and the narrow `DesktopRuntimeKey`
