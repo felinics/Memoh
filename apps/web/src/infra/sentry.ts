@@ -57,10 +57,6 @@ export function initSentry(options: InitSentryOptions = {}): boolean {
   return true
 }
 
-export function isSentryEnabled(): boolean {
-  return sentryInitialized
-}
-
 export function captureException(error: unknown, context?: Record<string, unknown>): void {
   if (!sentryInitialized) return
   tracking.tracker.captureException(error, context ? { extra: context } : undefined)

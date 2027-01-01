@@ -89,7 +89,3 @@ export function showBootFailure(detail: string, options: ShowBootFailureOptions 
   splash.style.setProperty('--boot-failed-delay', `${delay}ms`)
   splash.classList.add('is-failed')
 }
-
-export function resetBootSplashState(): void {
-  dismissedSplash = undefined
-}

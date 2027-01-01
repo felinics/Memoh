@@ -137,30 +137,6 @@ function resolveToastTargetAction(
   }
 }
 
-export function buildTargetToastOptions(
-  target: string,
-  label: string,
-  options: {
-    readonly params?: Readonly<Record<string, string>>
-    readonly toastOptions?: ExternalToast
-  } = {},
-): ExternalToast {
-  const base: ExternalToast = { ...options.toastOptions }
-  if (!hasActiveTargetInvoker() || base.action) return base
-  return {
-    ...base,
-    action: {
-      label,
-      onClick: () => {
-        invokeRegisteredTarget({
-          target,
-          ...(options.params ? { params: options.params } : {}),
-        })
-      },
-    },
-  }
-}
-
 export function buildApiErrorToastOptions(
   view: LocalizedApiError,
   options: ToastApiErrorOptions = {},

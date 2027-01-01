@@ -168,11 +168,6 @@ export function markPreLoginLocaleOverride(locale: Locale): void {
   safeSessionSet(LOGIN_LOCALE_OVERRIDE_KEY, locale)
 }
 
-export function peekPreLoginLocaleOverride(): Locale | null {
-  const stored = safeSessionGet(LOGIN_LOCALE_OVERRIDE_KEY)
-  return isLocale(stored) ? stored : null
-}
-
 export function consumePreLoginLocaleOverride(): Locale | null {
   const stored = safeSessionGet(LOGIN_LOCALE_OVERRIDE_KEY)
   safeSessionRemove(LOGIN_LOCALE_OVERRIDE_KEY)
@@ -318,33 +313,6 @@ export function getMessages(locale: Locale = getActiveLocale()): Messages {
 export function useMessages(): Messages {
   const { locale } = useLocale()
   return getMessages(locale)
-}
-
-export function formatNumber(
-  value: number,
-  options?: Intl.NumberFormatOptions,
-  locale: Locale = getActiveLocale(),
-): string {
-  return new Intl.NumberFormat(locale, options).format(value)
-}
-
-export function formatRelativeTime(
-  value: number,
-  unit: Intl.RelativeTimeFormatUnit,
-  options: Intl.RelativeTimeFormatOptions = { numeric: 'auto' },
-  locale: Locale = getActiveLocale(),
-): string {
-  return new Intl.RelativeTimeFormat(locale, options).format(value, unit)
-}
-
-export function formatDateTime(
-  value: Date | number | string,
-  options?: Intl.DateTimeFormatOptions,
-  locale: Locale = getActiveLocale(),
-): string {
-  const date = value instanceof Date ? value : new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return new Intl.DateTimeFormat(locale, options).format(date)
 }
 
 export interface LocaleContextValue {

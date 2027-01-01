@@ -1,5 +1,4 @@
 export * from './session/useSessionViewing'
-export * from './composer/commands'
 export * from './composer/useComposerAttachments'
 export * from './composer/useComposerDrafts'
 export * from './composer/useComposerFocusController'

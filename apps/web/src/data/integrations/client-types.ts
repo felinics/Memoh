@@ -4,60 +4,6 @@ export interface ClientTypeMeta {
   readonly hint: string
 }
 
-export const LLM_PROVIDER_CLIENT_TYPES = [
-  {
-    value: 'openai-responses',
-    label: 'OpenAI Responses',
-    hint: 'Responses API (streaming, built-in tools)',
-  },
-  {
-    value: 'openai-completions',
-    label: 'OpenAI Completions',
-    hint: 'Chat Completions API (widely compatible)',
-  },
-  {
-    value: 'anthropic-messages',
-    label: 'Anthropic Messages',
-    hint: 'Messages API (Claude models)',
-  },
-  {
-    value: 'google-generative-ai',
-    label: 'Google Generative AI',
-    hint: 'Gemini API',
-  },
-  {
-    value: 'openai-codex',
-    label: 'OpenAI Codex',
-    hint: 'Codex API (OAuth, coding-optimized)',
-  },
-  {
-    value: 'github-copilot',
-    label: 'GitHub Copilot',
-    hint: 'Device OAuth with GitHub account',
-  },
-  {
-    value: 'opencode-go',
-    label: 'OpenCode Go',
-    hint: 'OpenCode Go (per-model API routing)',
-  },
-] as const
-
-export type LlmProviderClientType = (typeof LLM_PROVIDER_CLIENT_TYPES)[number]['value']
-
-export interface LlmProviderClientTypeOption {
-  readonly value: LlmProviderClientType
-  readonly label: string
-  readonly hint: string
-}
-
-export const LLM_PROVIDER_CLIENT_TYPE_SET: ReadonlySet<string> = new Set(
-  LLM_PROVIDER_CLIENT_TYPES.map((item) => item.value),
-)
-
-export function isLlmProviderClientType(value: string): value is LlmProviderClientType {
-  return LLM_PROVIDER_CLIENT_TYPE_SET.has(value.trim().toLowerCase())
-}
-
 const MANAGED_OAUTH_CLIENT_TYPES: ReadonlySet<string> = new Set(['openai-codex', 'github-copilot'])
 
 const AGENT_PROTOCOL_CLIENT_TYPES: ReadonlySet<string> = new Set([

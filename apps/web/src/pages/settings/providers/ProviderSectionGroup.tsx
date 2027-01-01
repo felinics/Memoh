@@ -1,4 +1,3 @@
-import { SettingsIcon } from '@memohai/icon/ui'
 import { SurfaceCard, cn, useUiTarget } from '@memohai/ui'
 import type { ReactNode } from 'react'
 
@@ -81,35 +80,5 @@ export function ProviderIdentityCard({
       </div>
       {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
     </SurfaceCard>
-  )
-}
-
-interface ModelListRowProps {
-  label: string
-  meta?: string
-  onEdit?: () => void
-  trailing?: ReactNode
-}
-
-export function ModelListRow({ label, meta, onEdit, trailing }: ModelListRowProps) {
-  return (
-    <div data-card-row={onEdit ? '' : undefined} className="group/model-row flex items-center gap-1 pr-2">
-      <button
-        type="button"
-        disabled={!onEdit}
-        onClick={onEdit}
-        className={cn(
-          'flex min-w-0 flex-1 items-center justify-between gap-3 py-3 pl-3.5 text-left text-ink outline-none disabled:pointer-events-none max-md:min-h-[52px] max-md:pl-4',
-          onEdit ? 'cursor-pointer pr-2' : 'pr-1.5',
-        )}
-      >
-        <span className="min-w-0 truncate">
-          <span className="text-[13.5px] font-medium text-ink max-md:text-[14.5px]">{label}</span>
-          {meta && <span className="ml-2 text-[12.5px] text-ink-3">{meta}</span>}
-        </span>
-        {onEdit && <SettingsIcon size={15} className="shrink-0 text-ink-3" aria-hidden="true" />}
-      </button>
-      {trailing}
-    </div>
   )
 }

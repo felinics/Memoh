@@ -7,9 +7,6 @@ export const REASONING_EFFORTS = ['auto', 'minimal', 'low', 'medium', 'high', 'x
 export const INPUT_MODALITIES: ModelsModality[] = ['text', 'image', 'audio', 'video', 'pdf']
 export const OUTPUT_MODALITIES: ModelsModality[] = ['text', 'image', 'audio']
 
-export const REASONING_DIALECTS = ['tier', 'budget', 'toggle', 'adaptive'] as const
-export const REASONING_OFF_SUPPORT = ['accepted', 'low_effort_only', 'rejected'] as const
-export const REASONING_REPLAY_FIELDS = ['reasoning_content', 'reasoning_details', 'reasoning'] as const
 
 export interface ReasoningForm {
   enabled: boolean
@@ -198,15 +195,6 @@ function buildReasoning(form: ReasoningForm): ModelsModelReasoning | undefined {
   return r
 }
 
-export function reasoningBudgetError(form: ReasoningForm): 'max' | 'range' | undefined {
-  if (!form.enabled) return undefined
-  const max = typeof form.budgetMax === 'number' && Number.isFinite(form.budgetMax) ? form.budgetMax : undefined
-  const min = positiveOrZero(form.budgetMin)
-  if (max !== undefined && max <= 0) return 'max'
-  if (min !== undefined && max !== undefined && min > max) return 'range'
-  return undefined
-}
-
 export function reasoningIsUncontrollable(form: ReasoningForm): boolean {
   return (
     form.enabled
@@ -215,12 +203,6 @@ export function reasoningIsUncontrollable(form: ReasoningForm): boolean {
     && positiveOrZero(form.budgetMin) === undefined
     && positiveOrZero(form.budgetMax) === undefined
   )
-}
-
-export function modelProduces(config: ModelsModelConfig | null | undefined, modality: ModelsModality): boolean {
-  const outputs = config?.modalities?.output
-  if (Array.isArray(outputs) && outputs.includes(modality)) return true
-  return false
 }
 
 function ordered<T extends string>(order: readonly T[], values: readonly string[]): T[] {

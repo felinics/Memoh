@@ -37,5 +37,3 @@ export function getWebEnv(source: Record<string, unknown> = import.meta.env): We
     wsAuthMode: readOptionalEnv(source.VITE_WS_AUTH_MODE),
   }
 }
-
-export const webEnv: WebEnv = getWebEnv()

@@ -10,11 +10,7 @@ import {
   runTeamSwitchHooks,
   setUnauthorizedHandler,
 } from '../sync/auth-session'
-import {
-  apiErrorFromResponse,
-  platformApiErrorFromResponse,
-  withErrorResponse,
-} from './errors'
+import { platformApiErrorFromResponse, withErrorResponse } from './errors'
 
 export { CURRENT_TEAM_STORAGE_KEY }
 
@@ -177,24 +173,6 @@ export function sdkApiUrl(options: SdkUrlOptions): string {
   })
 }
 
-export function sdkApiBaseUrl(): string {
-  const configured = getApiBase()
-  const normalized = configured.endsWith('/') ? configured : `${configured}/`
-  try {
-    return new URL(normalized).toString().replace(/\/$/, '')
-  } catch {
-    return new URL(normalized, `${getPublicOrigin() || 'http://localhost'}/`).toString().replace(/\/$/, '')
-  }
-}
-
-export function sdkWebSocketUrl(options: SdkUrlOptions): string {
-  const resolved = sdkApiUrl(options)
-  const fallbackOrigin = parseAbsoluteOrigin(getApiBase()) || getPublicOrigin() || 'http://localhost'
-  const url = new URL(resolved, `${fallbackOrigin}/`)
-  url.protocol = url.protocol === 'https:' || url.protocol === 'wss:' ? 'wss:' : 'ws:'
-  return url.toString()
-}
-
 export function platformApiUrl(path: string): string {
   const trimmed = path.trim()
   if (/^https?:\/\//i.test(trimmed)) {
@@ -282,40 +260,6 @@ export function platformJson<T>(
   options: PlatformJsonOptions = {},
 ): Promise<T> {
   return requestPlatformJson<T>(path, init, options, false) as Promise<T>
-}
-
-export function platformJsonOrNull<T>(
-  path: string,
-  init: RequestInit = {},
-  options: PlatformJsonOptions = {},
-): Promise<T | null> {
-  return requestPlatformJson<T>(path, init, options, true)
-}
-
-/**
- * Request a 30-second single-use WebSocket ticket via Control Plane (`POST /api/v1/ws-tickets`).
- */
-export async function requestWsTicket(): Promise<string> {
-  const version = getAuthRequestVersion()
-  const response = await platformFetch('/ws-tickets', { method: 'POST' })
-  if (response.status === 401) {
-    handleUnauthorized(version)
-  }
-  if (!response.ok) {
-    throw await apiErrorFromResponse(response, `ws ticket request failed: ${response.status}`)
-  }
-  const payload = (await response.json()) as { ticket?: string }
-  if (!payload.ticket) {
-    throw withErrorResponse(new Error('ws ticket response missing ticket'), response)
-  }
-  return payload.ticket
-}
-
-export async function withWsTicket(wsUrl: string): Promise<string> {
-  const ticket = await requestWsTicket()
-  const url = new URL(wsUrl)
-  url.searchParams.set('ticket', ticket)
-  return url.toString()
 }
 
 // The tab may have been suspended while a second sign-in replaced the

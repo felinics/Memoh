@@ -118,16 +118,6 @@ export function resolveCrossInsertIndex(
   return t
 }
 
-export function resolveUnshiftedCrossIndex(
-  rows: readonly SidebarDragRowRect[],
-  baseOffsetY: number,
-  y: number,
-): number {
-  let index = 0
-  while (index < rows.length && y > rows[index]!.mid + baseOffsetY) index += 1
-  return index
-}
-
 export function computeIntraRowShifts(
   rows: readonly SidebarDragRowRect[],
   draggedId: string,

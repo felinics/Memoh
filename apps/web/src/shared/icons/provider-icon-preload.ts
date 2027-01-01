@@ -14,7 +14,6 @@ type CachedIconSource = string | null
 const sources = new Map<string, CachedIconSource>()
 const retryAfter = new Map<string, number>()
 const listeners = new Set<() => void>()
-let customLoader: ((url: string) => Promise<string>) | undefined
 
 function emitChange(): void {
   for (const listener of listeners) {
@@ -27,12 +26,6 @@ function subscribe(listener: () => void): () => void {
   return () => {
     listeners.delete(listener)
   }
-}
-
-export function configureProviderIconLoader(
-  loader: ((url: string) => Promise<string>) | undefined,
-): void {
-  customLoader = loader
 }
 
 function setSource(url: string, value: CachedIconSource): void {
@@ -49,11 +42,9 @@ function isFreshCacheEntry(url: string): boolean {
 
 async function loadIconUrl(url: string): Promise<void> {
   const host = getBrowserHost()
-  const isNativeLoader = Boolean(customLoader || host.kind === 'desktop')
+  const isNativeLoader = host.kind === 'desktop'
   try {
-    const resolved = customLoader
-      ? await customLoader(url)
-      : await host.loadRemoteIcon(url)
+    const resolved = await host.loadRemoteIcon(url)
     if (!resolved) {
       throw new Error('Empty icon source')
     }

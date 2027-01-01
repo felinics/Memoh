@@ -2,92 +2,36 @@ import type { LlmProvider } from '@memoh/api-sdk'
 import { providerClient } from '../v2'
 import { useCurrentUserQuery } from '../account/auth.queries'
 import { chatCatalogOptions } from './chatCatalog'
-import { createProvider, editCatalog, getCatalog, getProvider, modelIdentity, modelRecord, probe, providerRecord, refreshCatalog, updateProvider } from './provider-api'
+import { createProvider, editCatalog, getCatalog, modelIdentity, modelRecord, probe, providerRecord, refreshCatalog, updateProvider } from './provider-api'
 import { useQuery } from '@tanstack/react-query'
 import {
-  deleteBotsByBotIdMemory,
-  deleteBotsByBotIdMemoryById,
   deleteProvidersByIdOauthToken,
-  getBotsByBotIdMemory,
-  getBotsByBotIdMemoryGraph,
-  getBotsByBotIdMemoryStatus,
-  getBotsByBotIdMemoryUsage,
-  getMemoryConfig,
-  getModelsById,
   getProvidersByIdOauthAuthorize,
   getProvidersByIdOauthStatus,
   getProvidersCatalogModels,
   getProviderTemplates,
-  getProviderTemplatesById,
-  postBotsByBotIdMemory,
-  postBotsByBotIdMemoryCompact,
-  postBotsByBotIdMemoryIngest,
-  postBotsByBotIdMemoryRebuild,
-  postBotsByBotIdMemorySearch,
   postProvidersByIdOauthPoll,
   postProvidersFromTemplate,
-  putBotsByBotIdMemoryByMemoryId,
-  putMemoryConfig,
   putModelsModelByModelId,
-  type GetBotsByBotIdMemoryData,
   type GetProviderTemplatesData,
   type ProvidersGetResponse,
   type ProvidersOAuthStatus,
-  type PostBotsByBotIdMemoryCompactData,
-  type PostBotsByBotIdMemoryData,
-  type PostBotsByBotIdMemoryIngestData,
-  type PostBotsByBotIdMemorySearchData,
   type PostModelsData,
   type PostProvidersByIdImportCatalogModelsData,
   type PostProvidersByIdImportModelsData,
   type PostProvidersByIdOauthPollData,
   type PostProvidersData,
   type PostProvidersFromTemplateData,
-  type PutBotsByBotIdMemoryByMemoryIdData,
-  type PutMemoryConfigData,
   type PutModelsByIdData,
   type PutModelsModelByModelIdData,
   type PutProvidersByIdData,
 } from '@memohai/sdk'
 import { dataPlaneTeamHeaders, hasWorkspaceScope, useCurrentTeamId } from '../transport/client'
 import { QUERY_KEY_HEADS } from '../sync/query-keys'
-import { createScopedMutation } from '../sync/scoped-mutation'
 import { createProviderMutation } from '../integrations/provider-mutation'
 function authorizationSignal(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
   const timeout = AbortSignal.timeout(timeoutMs)
   return signal ? AbortSignal.any([signal, timeout]) : timeout
-}
-
-export type SecretFieldState =
-  | { readonly mode: 'ref'; readonly secret_ref: string; readonly masked_preview?: string }
-  | { readonly mode: 'clear' }
-  | { readonly mode: 'replace'; readonly value: string }
-
-export interface SerializeSecretFieldOptions {
-  readonly clearValue?: '' | null
-}
-
-export function serializeSecretField(
-  state: SecretFieldState,
-  options: SerializeSecretFieldOptions = {},
-): string | null | undefined {
-  if (state.mode === 'ref') return undefined
-  if (state.mode === 'clear') return options.clearValue === null ? null : ''
-  return state.value
-}
-
-export function serializeSecretFields(
-  fields: Record<string, SecretFieldState>,
-  options: SerializeSecretFieldOptions = {},
-): Record<string, string | null> {
-  const result: Record<string, string | null> = {}
-  for (const [key, state] of Object.entries(fields)) {
-    const serialized = serializeSecretField(state, options)
-    if (serialized !== undefined) {
-      result[key] = serialized
-    }
-  }
-  return result
 }
 
 export const providerKeys = {
@@ -116,15 +60,6 @@ export const modelKeys = {
   detail: (teamId: string, id: string) => [QUERY_KEY_HEADS.models, 'detail', teamId, id] as const,
 }
 
-export const memoryKeys = {
-  all: [QUERY_KEY_HEADS.memory] as const,
-  config: (teamId: string) => [QUERY_KEY_HEADS.memory, 'config', teamId] as const,
-  botList: (teamId: string, botId: string) => [QUERY_KEY_HEADS.memory, 'bot', teamId, botId] as const,
-  botGraph: (teamId: string, botId: string) => [QUERY_KEY_HEADS.memory, 'graph', teamId, botId] as const,
-  botStatus: (teamId: string, botId: string) => [QUERY_KEY_HEADS.memory, 'status', teamId, botId] as const,
-  botUsage: (teamId: string, botId: string) => [QUERY_KEY_HEADS.memory, 'usage', teamId, botId] as const,
-}
-
 export function useProvidersQuery(options: { enabled?: boolean; teamId?: string } = {}) {
   return useProviderDirectory(options, providers => providers.map(providerRecord))
 }
@@ -137,17 +72,6 @@ function useProviderDirectory<T>(options: { enabled?: boolean; teamId?: string; 
     ...chatCatalogOptions({ tenantId, userId }), select,
     enabled: options.enabled !== false && !!userId && !!tenantId && tenantId === teamId,
     ...(options.verifyOnOpen ? { staleTime: 0 } : {}),
-  })
-}
-
-export function useProviderQuery(id: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: providerKeys.detail(teamId, id),
-    queryFn: async ({ signal }) =>
-      providerRecord(await getProvider(teamId, id, signal)),
-    enabled: (options.enabled ?? true) && Boolean(id) && hasWorkspaceScope(teamId),
   })
 }
 
@@ -220,89 +144,8 @@ export function useModelsDevCatalog(
   })
 }
 
-export function useProviderTemplateQuery(id: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: providerKeys.templateDetail(teamId, id),
-    queryFn: async ({ signal }) =>
-      (await getProviderTemplatesById({ path: { id }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(id) && hasWorkspaceScope(teamId),
-  })
-}
-
 export function useModelsQuery(options: { enabled?: boolean; teamId?: string; verifyOnOpen?: boolean } = {}) {
   return useProviderDirectory(options, providers => providers.flatMap(provider => provider.models.map(model => modelRecord(provider.id, model))))
-}
-
-export function useModelQuery(id: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: modelKeys.detail(teamId, id),
-    queryFn: async ({ signal }) =>
-      (await getModelsById({ path: { id }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(id) && hasWorkspaceScope(teamId),
-  })
-}
-
-export function useMemoryConfigQuery(options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: memoryKeys.config(teamId),
-    queryFn: async ({ signal }) =>
-      (await getMemoryConfig({ headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && hasWorkspaceScope(teamId),
-  })
-}
-
-export function useBotMemoryQuery(
-  botId: string,
-  query?: GetBotsByBotIdMemoryData['query'],
-  options: { enabled?: boolean; teamId?: string } = {},
-) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: memoryKeys.botList(teamId, botId),
-    queryFn: async ({ signal }) =>
-      (await getBotsByBotIdMemory({ path: { bot_id: botId }, query, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(botId) && hasWorkspaceScope(teamId),
-  })
-}
-
-export function useBotMemoryGraphQuery(botId: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: memoryKeys.botGraph(teamId, botId),
-    queryFn: async ({ signal }) =>
-      (await getBotsByBotIdMemoryGraph({ path: { bot_id: botId }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(botId) && hasWorkspaceScope(teamId),
-  })
-}
-
-export function useBotMemoryStatusQuery(botId: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: memoryKeys.botStatus(teamId, botId),
-    queryFn: async ({ signal }) =>
-      (await getBotsByBotIdMemoryStatus({ path: { bot_id: botId }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(botId) && hasWorkspaceScope(teamId),
-  })
-}
-
-export function useBotMemoryUsageQuery(botId: string, options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: memoryKeys.botUsage(teamId, botId),
-    queryFn: async ({ signal }) =>
-      (await getBotsByBotIdMemoryUsage({ path: { bot_id: botId }, headers: dataPlaneTeamHeaders(teamId), signal, throwOnError: true })).data,
-    enabled: (options.enabled ?? true) && Boolean(botId) && hasWorkspaceScope(teamId),
-  })
 }
 
 export const useCreateProviderMutation = createProviderMutation<
@@ -531,96 +374,4 @@ export const useTestModelMutation = createProviderMutation<unknown, { id: string
   resolveMeta: ({ teamId }) => ({ teamId }),
   mutationFn: async ({ id }, ctx) =>
     probe(ctx.capturedTeamId, ...modelIdentity(id)),
-})
-
-export const useUpdateMemoryConfigMutation = createScopedMutation<
-  unknown,
-  { body: PutMemoryConfigData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ body }, ctx) =>
-    (await putMemoryConfig({ body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId) => [memoryKeys.config(teamId)],
-})
-
-export const useCreateBotMemoryMutation = createScopedMutation<
-  unknown,
-  { botId: string; body: PostBotsByBotIdMemoryData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, body }, ctx) =>
-    (await postBotsByBotIdMemory({ path: { bot_id: botId }, body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botList(teamId, botId)],
-})
-
-export const useUpdateBotMemoryMutation = createScopedMutation<
-  unknown,
-  { botId: string; memoryId: string; body: PutBotsByBotIdMemoryByMemoryIdData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, memoryId, body }, ctx) =>
-    (await putBotsByBotIdMemoryByMemoryId({
-      path: { bot_id: botId, memory_id: memoryId },
-      body,
-      headers: ctx.dataPlaneHeaders,
-      throwOnError: true,
-    })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botList(teamId, botId)],
-})
-
-export const useDeleteBotMemoryItemMutation = createScopedMutation<
-  unknown,
-  { botId: string; memoryId: string; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, memoryId }, ctx) =>
-    (await deleteBotsByBotIdMemoryById({ path: { bot_id: botId, id: memoryId }, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botList(teamId, botId)],
-})
-
-export const useClearBotMemoryMutation = createScopedMutation<unknown, { botId: string; teamId?: string }>({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId }, ctx) =>
-    (await deleteBotsByBotIdMemory({ path: { bot_id: botId }, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [
-    memoryKeys.botList(teamId, botId),
-    memoryKeys.botGraph(teamId, botId),
-    memoryKeys.botStatus(teamId, botId),
-  ],
-})
-
-export const useSearchBotMemoryMutation = createScopedMutation<
-  unknown,
-  { botId: string; body: PostBotsByBotIdMemorySearchData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, body }, ctx) =>
-    (await postBotsByBotIdMemorySearch({ path: { bot_id: botId }, body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-})
-
-export const useCompactBotMemoryMutation = createScopedMutation<
-  unknown,
-  { botId: string; body: PostBotsByBotIdMemoryCompactData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, body }, ctx) =>
-    (await postBotsByBotIdMemoryCompact({ path: { bot_id: botId }, body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botStatus(teamId, botId)],
-})
-
-export const useIngestBotMemoryMutation = createScopedMutation<
-  unknown,
-  { botId: string; body: PostBotsByBotIdMemoryIngestData['body']; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId, body }, ctx) =>
-    (await postBotsByBotIdMemoryIngest({ path: { bot_id: botId }, body, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botList(teamId, botId), memoryKeys.botStatus(teamId, botId)],
-})
-
-export const useRebuildBotMemoryMutation = createScopedMutation<unknown, { botId: string; teamId?: string }>({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ botId }, ctx) =>
-    (await postBotsByBotIdMemoryRebuild({ path: { bot_id: botId }, headers: ctx.dataPlaneHeaders, throwOnError: true })).data,
-  invalidateKeys: (teamId, _data, { botId }) => [memoryKeys.botStatus(teamId, botId)],
 })

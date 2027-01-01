@@ -110,14 +110,6 @@ function installAndroid(host: MobileWindow) {
   }
 }
 
-// WKWebView may report sticky activation before the first touch. Only an
-// actual interaction in this document should suppress cold-launch autofocus.
-let iosInteracted: boolean | undefined
-
-export function hasMobileInteraction() {
-  return iosInteracted ?? navigator.userActivation?.hasBeenActive
-}
-
 export function installMobileNativeBridge(): () => void {
   const host = window as MobileWindow
   const style = document.documentElement.style
@@ -129,14 +121,7 @@ export function installMobileNativeBridge(): () => void {
   if (platform === 'android') dispose = installAndroid(host)
   else if (platform === 'ios') {
     document.documentElement.dataset.nativePlatform = platform
-    iosInteracted = false
-    const record = () => { iosInteracted = true }
-    host.addEventListener('pointerdown', record, { capture: true, once: true })
-    host.addEventListener('keydown', record, { capture: true, once: true })
     dispose = () => {
-      host.removeEventListener('pointerdown', record, true)
-      host.removeEventListener('keydown', record, true)
-      iosInteracted = undefined
       delete document.documentElement.dataset.nativePlatform
     }
   } else dispose = observeVisibleViewport(style)

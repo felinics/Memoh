@@ -54,30 +54,6 @@ export function avatarInitials(name: string | null | undefined, fallback = '?'):
   return Array.from(trimmed).slice(0, 2).join('').toUpperCase()
 }
 
-export function sanitizeConfigRecord(input: Record<string, unknown>): Record<string, unknown> {
-  const result: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(input)) {
-    if (value === '' || value === null || value === undefined) continue
-    result[key] = value
-  }
-  return result
-}
-
-export function cloneConfigRecord(raw: Record<string, unknown> | null | undefined): Record<string, unknown> {
-  if (!raw) return {}
-  const out: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(raw)) {
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      out[key] = { ...(value as Record<string, unknown>) }
-    } else if (Array.isArray(value)) {
-      out[key] = [...value]
-    } else {
-      out[key] = value
-    }
-  }
-  return out
-}
-
 export interface ProviderTestProbeResult {
   readonly status?: string
   readonly reachable?: boolean

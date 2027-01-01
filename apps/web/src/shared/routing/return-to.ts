@@ -67,12 +67,6 @@ export function clearPendingReturnTo(): void {
   safeSessionRemove(RETURN_TO_STORAGE_KEY)
 }
 
-export function consumePendingReturnTo(): string | undefined {
-  const pending = peekPendingReturnTo()
-  clearPendingReturnTo()
-  return pending
-}
-
 export function resolveReturnTo(queryReturnTo: unknown, fallback = '/'): string {
   return toReturnToParam(queryReturnTo) ?? peekPendingReturnTo() ?? fallback
 }
@@ -104,18 +98,6 @@ export function buildLoginRedirectPath(target?: unknown): string {
   return `/login?return_to=${encodeURIComponent(returnTo)}`
 }
 
-// A standalone development route can survive sign-in without making the
-// regular /onboarding flow a valid return target for itself.
-export const ONBOARDING_REPLAY_PATH = import.meta.env.DEV ? '/try-onboarding' : undefined
-export const ONBOARDING_GUEST_PATH = import.meta.env.DEV ? '/try-onboarding/guest' : undefined
-
-export function buildOnboardingRedirectPath(target?: unknown): string {
-  const returnTo = toReturnToParam(target) ?? peekPendingReturnTo()
-  if (!returnTo) return '/onboarding'
-  if (ONBOARDING_REPLAY_PATH && returnTo.split(/[?#]/, 1)[0] === ONBOARDING_REPLAY_PATH) return returnTo
-  savePendingReturnTo(returnTo)
-  return `/onboarding?return_to=${encodeURIComponent(returnTo)}`
-}
 
 export function buildSetupRedirectPath(
   mode: 'create' | 'no-team' | 'provisioning',

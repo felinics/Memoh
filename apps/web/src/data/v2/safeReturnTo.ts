@@ -81,11 +81,3 @@ function parseSafeRelativeUrl(raw: string | null | undefined): string | null {
 export function sanitizeReturnTo(raw: string | null | undefined): string {
   return parseSafeRelativeUrl(raw) ?? '/'
 }
-
-/**
- * Validates a relative in-app action path (such as a notification target), returning null
- * when empty or rejected so callers do not render a fallback link for untrusted targets.
- */
-export function sanitizeActionPath(raw: string | null | undefined): string | null {
-  return parseSafeRelativeUrl(raw)
-}

@@ -1,9 +1,3 @@
-import { useQuery } from '@tanstack/react-query'
-
-export const CONTEXT_LIFECYCLE_GC_TIME_MS = 60_000
-export const CONTEXT_LIFECYCLE_INITIAL_LIMIT = 50
-export const CONTEXT_LIFECYCLE_EXPANDED_LIMIT = 200
-
 export type ContextCategoryKey = 'system' | 'tools' | 'memory' | 'history' | 'attachments' | 'other'
 
 export interface ContextCategorySegment {
@@ -69,41 +63,4 @@ export function computeContextMetrics(input: ContextUsageInput): ContextUsageMet
     pressure,
     segments,
   }
-}
-
-export interface UseContextLifecycleOptions<T> {
-  teamId?: string
-  botId: string
-  sessionId: string
-  open: boolean
-  expanded?: boolean
-  fetchLifecycle: (params: {
-    botId: string
-    sessionId: string
-    limit: number
-    signal?: AbortSignal
-  }) => Promise<T>
-}
-
-export function useContextLifecycle<T>(options: UseContextLifecycleOptions<T>) {
-  const limit = options.expanded
-    ? CONTEXT_LIFECYCLE_EXPANDED_LIMIT
-    : CONTEXT_LIFECYCLE_INITIAL_LIMIT
-  const bid = options.botId.trim()
-  const sid = options.sessionId.trim()
-
-  return useQuery({
-    queryKey: ['context-lifecycle', bid, sid, options.teamId, limit] as const,
-    queryFn: ({ signal }) =>
-      options.fetchLifecycle({ botId: bid, sessionId: sid, limit, signal }),
-    enabled: options.open && Boolean(bid) && Boolean(sid),
-    gcTime: CONTEXT_LIFECYCLE_GC_TIME_MS,
-    placeholderData: (previousData, previousQuery) => {
-      const prevKey = previousQuery?.queryKey
-      if (prevKey?.[0] === 'context-lifecycle' && prevKey[1] === bid && prevKey[2] === sid && prevKey[3] === options.teamId) {
-        return previousData
-      }
-      return undefined
-    },
-  })
 }

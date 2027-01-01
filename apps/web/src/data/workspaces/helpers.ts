@@ -26,19 +26,6 @@ export const MAX_WORKSPACE_WORKDIR_LENGTH = 4096
 
 export { containsWorkspaceSecretMarker }
 
-export function validateWorkspaceName(raw: string): { value: string; invalid: boolean } {
-  const value = raw.trim()
-  if (
-    !value
-    || Array.from(value).length > MAX_WORKSPACE_NAME_LENGTH
-    || CONTROL_CHAR_RE.test(value)
-    || containsWorkspaceSecretMarker(value)
-  ) {
-    return { value, invalid: true }
-  }
-  return { value, invalid: false }
-}
-
 export function validateOptionalWorkspaceName(raw: string): { value: string; invalid: boolean } {
   const value = raw.trim()
   if (!value) return { value: '', invalid: false }

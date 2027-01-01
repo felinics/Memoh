@@ -3,38 +3,17 @@ import { readAvatar } from './avatar'
 import { accountClient, authClient, buildOAuthStartUrl, performPasskeyAssertion, setCurrentTeamId, siteClient, useStepUp } from '../v2'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  getUsersMeChannelIdentities,
-  putUsersMe,
-  putUsersMePassword,
-  type GetUsersMeChannelIdentitiesResponse,
-  type GetUsersMeResponse,
-  type PutUsersMeData,
-  type PutUsersMePasswordData,
-  type PutUsersMeResponse,
-} from '@memohai/sdk'
-import {
   clearPersistedQueryCache,
   getAuthRequestVersion,
   notifyAuthSessionCleared,
   resetUnauthorizedNotice,
 } from '../sync/auth-session'
-import {
-  dataPlaneTeamHeaders,
-  hasWorkspaceScope,
-  useCurrentTeamId,
-} from '../transport/client'
 import { apiErrorStatus, PlatformApiError } from '../transport/errors'
 import { getActiveLocale, toApiLocale } from '@/infra/i18n'
 import { CURRENT_USER_QUERY_KEY, QUERY_KEY_HEADS } from '../sync/query-keys'
-import { createScopedMutation } from '../sync/scoped-mutation'
 import { publishBrowserSessionChange } from './browser-session'
 
 export type LoginMethod = 'email' | 'password'
-
-export interface AuthConfig {
-  loginMethod: LoginMethod
-  raw: Record<string, unknown>
-}
 
 export interface PlatformUserProfile {
   id: string
@@ -202,7 +181,6 @@ export async function assertBrowserSessionActor(userId: string, version: number,
 export async function verifyPlatformActor(_userId?: string): Promise<void> {}
 
 export const OAUTH_SIGNIN_PENDING_KEY = 'memoh:oauth-signin-pending'
-export const ONBOARDING_DRAFT_STORAGE_KEY = 'memoh:v15:onboarding-draft'
 
 export function readBrowserTimezone(): string | null {
   try {
@@ -516,106 +494,8 @@ export function useLogoutMutation(expectedUserId?: string, invitationSession?: n
 // Cloud Account Security: Device Sessions, Change Password, TOTP MFA
 // ---------------------------------------------------------------------------
 
-export interface PlatformDeviceSession {
-  id: string
-  user_id?: string
-  ip_address?: string
-  user_agent?: string
-  device_name?: string
-  created_at?: string
-  last_active_at?: string
-  expires_at?: string
-  revoked_at?: string
-  [key: string]: unknown
-}
-
-export interface PlatformDeviceSessionsResult {
-  sessions: PlatformDeviceSession[]
-  current_session_id: string
-}
-
-export interface ChangePasswordInput {
-  current_password: string
-  new_password: string
-}
-
-export interface MfaStatusResult {
-  totp_enabled: boolean
-  recovery_codes_remaining: number
-}
-
-export interface SetupTotpResult {
-  totp_secret: string
-  totp_url: string
-  recovery_codes: string[]
-}
-
-export async function fetchUserDeviceSessions(signal?: AbortSignal): Promise<PlatformDeviceSessionsResult> {
-  const sessions: PlatformDeviceSession[] = []
-  let current = ''
-  let pageToken = ''
-  do {
-    const page = await accountClient.listSessions({ pageToken }, { signal })
-    for (const session of page.items) {
-      if (session.isCurrent) current = session.id
-      sessions.push({
-        id: session.id,
-        user_agent: session.userAgentSummary,
-        ip_address: session.ipMasked,
-        created_at: isoTime(session.createdAt),
-        last_active_at: isoTime(session.lastSeenAt),
-        expires_at: isoTime(session.expiresAt),
-      })
-    }
-    pageToken = page.nextPageToken
-  } while (pageToken)
-  return { sessions, current_session_id: current }
-}
-
 export function isoTime(time?: { seconds: bigint; nanos: number }) {
   return time && new Date(Number(time.seconds) * 1000 + time.nanos / 1e6).toISOString()
-}
-
-export async function revokeUserDeviceSession(sessionId: string) {
-  await accountClient.revokeSession({ sessionId })
-  return { revoked_count: 1 }
-}
-
-export async function revokeAllUserDeviceSessions(
-  options: { excludeCurrentSession?: boolean } = {},
-): Promise<{ revoked_count?: number }> {
-  await accountClient.revokeOtherSessions({})
-  if (options.excludeCurrentSession === false) await logoutSession()
-  return {}
-}
-
-export async function changePassword(input: ChangePasswordInput) {
-  await accountClient.changePassword({
-    currentPassword: input.current_password || undefined,
-    newPassword: input.new_password,
-    revokeOtherSessions: true,
-  })
-  return { success: true }
-}
-
-export async function fetchMfaStatus(signal?: AbortSignal): Promise<MfaStatusResult> {
-  const status = await accountClient.getMFAStatus({}, { signal })
-  return { totp_enabled: status.totpEnabled, recovery_codes_remaining: status.recoveryCodesRemaining }
-}
-
-export async function setupTotp(): Promise<SetupTotpResult> {
-  const setup = await accountClient.beginTOTPEnrollment({})
-  return { totp_secret: setup.secretBase32, totp_url: setup.otpauthUri, recovery_codes: [] }
-}
-
-export async function verifyTotp(code: string) {
-  const result = await accountClient.confirmTOTPEnrollment({ code: code.trim() })
-  return { success: true, recovery_codes: result.recoveryCodes }
-}
-
-export async function disableTotp() {
-  await accountClient.disableTOTP({})
-  return { success: true }
 }
 
 function useProtectedAction<T = void, R = unknown>(action: (input: T) => Promise<R>) {
@@ -623,169 +503,11 @@ function useProtectedAction<T = void, R = unknown>(action: (input: T) => Promise
   return (input: T) => runWithStepUp(() => action(input))
 }
 
-export function useUserDeviceSessionsQuery(options: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: authKeys.deviceSessions(),
-    queryFn: ({ signal }) => fetchUserDeviceSessions(signal),
-    enabled: options.enabled ?? true,
-  })
-}
-
-export function useRevokeUserDeviceSessionMutation() {
-  const mutationFn = useProtectedAction(revokeUserDeviceSession)
-  const queryClient = useQueryClient()
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: authKeys.deviceSessions() })
-    },
-  })
-}
-
-export function useRevokeAllUserDeviceSessionsMutation() {
-  const mutationFn = useProtectedAction(revokeAllUserDeviceSessions)
-  const queryClient = useQueryClient()
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: authKeys.deviceSessions() })
-    },
-  })
-}
-
-export function useChangePasswordMutation() {
-  const mutationFn = useProtectedAction(changePassword)
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-  })
-}
-
-export function useMfaStatusQuery(options: { enabled?: boolean } = {}) {
-  return useQuery({
-    queryKey: authKeys.mfaStatus(),
-    queryFn: ({ signal }) => fetchMfaStatus(signal),
-    enabled: options.enabled ?? true,
-  })
-}
-
-export function useSetupTotpMutation() {
-  const mutationFn = useProtectedAction(setupTotp)
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-  })
-}
-
-export function useVerifyTotpMutation() {
-  const mutationFn = useProtectedAction(verifyTotp)
-  const queryClient = useQueryClient()
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: authKeys.mfaStatus() })
-    },
-  })
-}
-
-export function useDisableTotpMutation() {
-  const mutationFn = useProtectedAction(disableTotp)
-  const queryClient = useQueryClient()
-  return useMutation({
-    ...interactiveAuth,
-    mutationFn,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: authKeys.mfaStatus() })
-    },
-  })
-}
-
 // ---------------------------------------------------------------------------
 // Data Plane User Profile (`GET/PUT /users/me`, `PUT /users/me/password`)
 // ---------------------------------------------------------------------------
 
-export type DataPlaneUserResult = GetUsersMeResponse
-export type UpdateDataPlaneUserBody = PutUsersMeData['body']
-export type UpdateDataPlaneUserResult = PutUsersMeResponse
-export type UpdateDataPlanePasswordBody = PutUsersMePasswordData['body']
-
-export async function fetchDataPlaneUser(
-  signal?: AbortSignal,
-  _teamId?: string,
-): Promise<DataPlaneUserResult> {
-  return fetchCurrentUser(signal)
-}
-
-export function useDataPlaneUserQuery(options: { enabled?: boolean; teamId?: string } = {}) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  return useQuery({
-    queryKey: authKeys.dataPlaneMe(teamId),
-    queryFn: ({ signal }) => fetchDataPlaneUser(signal, teamId),
-    enabled: (options.enabled ?? true) && hasWorkspaceScope(teamId),
-  })
-}
-
-export const useUpdateDataPlaneUserMutation = createScopedMutation<
-  UpdateDataPlaneUserResult,
-  { body: UpdateDataPlaneUserBody; teamId?: string }
->({
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ body }, ctx) =>
-    (await putUsersMe({
-      body,
-      headers: ctx.dataPlaneHeaders,
-      throwOnError: true,
-    })).data,
-  onCacheWrite: (queryClient, data, _vars, ctx) => {
-    queryClient.setQueryData(authKeys.dataPlaneMe(ctx.capturedTeamId), data)
-  },
-  invalidateKeys: (teamId) => [authKeys.dataPlaneMe(teamId)],
-})
-
-export const useUpdateDataPlanePasswordMutation = createScopedMutation<
-  unknown,
-  { body: UpdateDataPlanePasswordBody; teamId?: string }
->({
-  ...interactiveAuth,
-  resolveMeta: ({ teamId }) => ({ teamId }),
-  mutationFn: async ({ body }, ctx) =>
-    (await putUsersMePassword({
-      body,
-      headers: ctx.dataPlaneHeaders,
-      throwOnError: true,
-    })).data,
-})
 
 // ---------------------------------------------------------------------------
 // Connected IM Channel Identities (`/users/me/channel-identities`, `/channel-links`)
 // ---------------------------------------------------------------------------
-
-export function useMyChannelIdentitiesQuery(
-  options: {
-    enabled?: boolean
-    teamId?: string
-    refetchInterval?: number | false
-    refetchIntervalInBackground?: boolean
-  } = {},
-) {
-  const { teamId: activeTeamId } = useCurrentTeamId()
-  const teamId = options.teamId ?? activeTeamId
-  const { data: user } = useCurrentUserQuery({ enabled: false })
-  return useQuery<GetUsersMeChannelIdentitiesResponse>({
-    queryKey: [...authKeys.channelIdentities(teamId), user?.id],
-    queryFn: async ({ signal }) =>
-      (await getUsersMeChannelIdentities({
-        headers: dataPlaneTeamHeaders(teamId),
-        signal,
-        throwOnError: true,
-      })).data,
-    staleTime: 0,
-    enabled: (options.enabled ?? true) && Boolean(user?.id) && hasWorkspaceScope(teamId),
-    refetchInterval: options.refetchInterval,
-    refetchIntervalInBackground: options.refetchIntervalInBackground,
-  })
-}

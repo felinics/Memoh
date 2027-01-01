@@ -401,14 +401,10 @@ export class LocalPreferencesRepository implements PreferencesRepository {
 
 export const defaultPreferencesRepository: PreferencesRepository = new LocalPreferencesRepository()
 
-let activePreferencesRepository: PreferencesRepository = defaultPreferencesRepository
+const activePreferencesRepository: PreferencesRepository = defaultPreferencesRepository
 
 export function getPreferencesRepository(): PreferencesRepository {
   return activePreferencesRepository
-}
-
-export function setPreferencesRepository(repository: PreferencesRepository): void {
-  activePreferencesRepository = repository
 }
 
 registerSessionResetHook('preferences-v15-repository', () => {

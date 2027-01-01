@@ -49,8 +49,6 @@ export const QUERY_KEY_HEADS = {
 
 export const CURRENT_USER_QUERY_KEY = [QUERY_KEY_HEADS.auth, 'me'] as const
 
-export type QueryKeyHead = (typeof QUERY_KEY_HEADS)[keyof typeof QUERY_KEY_HEADS]
-
 export const EXCLUDED_QUERY_KEY_HEADS: ReadonlySet<string> = new Set<string>([
   // Protobuf chat records contain bigint cursors and cannot round-trip through the JSON cache.
   'v2',

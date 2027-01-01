@@ -24,9 +24,6 @@ export function matchesWorkspaceActor(userId: string | undefined, scope: string,
   return Boolean(scope) && currentWorkspaceSessionKey() === scope && workspaceSessionKey(userId, teamId) === scope
 }
 
-// Compatibility no-op until remaining callers (including mem-124) are cleaned up.
-export async function verifyWorkspaceActor(_scope?: string, _teamId?: string, _signal?: AbortSignal): Promise<void> {}
-
 export function useWorkspaceSessionKey(): string {
   const { data: user } = useCurrentUserQuery({ enabled: false })
   const { teamId } = useCurrentTeamId()

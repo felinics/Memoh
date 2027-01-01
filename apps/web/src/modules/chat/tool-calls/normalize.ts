@@ -1,7 +1,5 @@
 import type { ToolCallBlock } from '@memohai/core/chat-engine'
 
-export type ToolDetailSkeleton = 'code-diff' | 'list' | 'inspector' | 'media'
-
 export type CanonicalToolKind =
   | 'edit'
   | 'write'

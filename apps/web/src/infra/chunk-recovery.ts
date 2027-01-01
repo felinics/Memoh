@@ -67,21 +67,6 @@ export function consumePendingReloadPath(): string | null {
   return trimmed
 }
 
-export function recordFailedStylesheet(href: string): void {
-  if (href) failedStylesheets.add(href)
-}
-
-export function getFailedStylesheets(): ReadonlySet<string> {
-  return failedStylesheets
-}
-
-export function resetChunkRecoveryState(): void {
-  failedStylesheets.clear()
-  pendingStylesheets.clear()
-  beforeReloadPathProvider = null
-  deferredReloadHandler = null
-}
-
 export function reloadCurrentPage(): void {
   if (beforeReloadPathProvider) {
     savePendingReloadPath(beforeReloadPathProvider())

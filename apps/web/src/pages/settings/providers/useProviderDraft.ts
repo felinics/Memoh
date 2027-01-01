@@ -1,6 +1,4 @@
 import { useState } from 'react'
-import type { ProviderConfigField } from '@/data'
-import type { SchemaBinding } from '@/shared/schema-field'
 
 type Fields = Record<string, unknown>
 
@@ -53,20 +51,4 @@ export function useProviderDraft<T extends Fields>(identity: string, server: Val
   }
 
   return { ...draft, baseline, setName, setField, accept }
-}
-
-export type ProviderDraft = ReturnType<typeof useProviderDraft<Fields>>
-
-export function bindProviderFields(
-  fields: readonly ProviderConfigField[],
-  draft: ProviderDraft,
-  savedSecrets?: ReadonlySet<string>,
-): SchemaBinding[] {
-  return fields.map(field => {
-    const key = field.key
-    return {
-      field, fieldKey: key, value: draft.config[key], secretSaved: savedSecrets?.has(key),
-      onChange: next => draft.setField(key, next),
-    }
-  })
 }

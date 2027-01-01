@@ -48,15 +48,6 @@ export function matchesModelSearch(
   return values.some((value) => value?.toLowerCase().includes(keyword))
 }
 
-export function isReasoningEffortDisabled(effort: string | null | undefined): boolean {
-  const normalized = (effort ?? '').trim().toLowerCase()
-  return (
-    normalized === REASONING_EFFORT_DISABLE
-    || normalized === REASONING_EFFORT_LEGACY_OFF
-    || normalized === 'off'
-  )
-}
-
 export function normalizeReasoningEffortToken(effort: string | null | undefined): string {
   const trimmed = (effort ?? '').trim()
   if (!trimmed) return ''

@@ -2,29 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   MAX_PINNED_SESSIONS,
-  createGroupWithBot,
-  mergeBotsIntoGroup,
-  moveBotToGroup,
-  moveBotToUnassigned,
   pinSession as pinSessionPure,
-  projectBotGroups,
-  pruneBotGroups,
-  prunePinnedByBotIds,
-  removeBotFromGroups,
-  removePinnedByBotId,
   removePinnedBySessionIds,
-  renameBotGroup,
-  reorderBotGroups,
-  reorderBotInGroup,
   reorderPinnedSessions,
   reorderSessionsWithManualFallback,
-  toggleBotGroupCollapsed,
   togglePinSession as togglePinSessionPure,
-  ungroupBotGroup,
   unpinSession as unpinSessionPure,
-  type BotGroup,
-  type BotGroupsProjection,
-  type CreateBotGroupOptions,
   type PinSessionResult,
   type PinnedSessionRef,
   type SessionGroupBy,
@@ -201,44 +184,6 @@ export function buildSessionGroupCollapseKey(
 }
 
 /**
- * Deterministic cleanup called on bot deletion success.
- * Removes the deleted bot from custom groups (dissolving empty groups) and clears its pinned sessions.
- */
-export function removeBotFromPreferences(
-  botId: string,
-  scopeOverrides: Partial<PreferencesScope> = {},
-): void {
-  const bid = botId.trim()
-  if (!bid) return
-  const scope = resolveCurrentPreferencesScope(scopeOverrides)
-  const repo = getPreferencesRepository()
-  repo.setWorkspacePreferences(scope, (current) => {
-    const groupRes = removeBotFromGroups(current.botGroups.groups, bid)
-    const nextLooseBotOrder = current.botGroups.looseBotOrder.filter((id) => id !== bid)
-    const looseOrderChanged = nextLooseBotOrder.length !== current.botGroups.looseBotOrder.length
-    const pinRes = removePinnedByBotId(current.sessions.pinned, bid)
-    if (
-      !groupRes.changed
-      && !looseOrderChanged
-      && !pinRes.changed
-    ) {
-      return current
-    }
-    return {
-      ...current,
-      botGroups: {
-        groups: groupRes.groups,
-        looseBotOrder: nextLooseBotOrder,
-      },
-      sessions: {
-        pinned: pinRes.pinned,
-        viewPrefs: current.sessions.viewPrefs,
-      },
-    }
-  })
-}
-
-/**
  * Deterministic cleanup called on session deletion success.
  */
 export function removeSessionFromPreferences(
@@ -293,168 +238,6 @@ export function pruneMissingPinnedSessions(
       },
     }
   })
-}
-
-export interface UseBotGroupsOptions {
-  readonly scope?: Partial<PreferencesScope>
-  /** Authoritative full bot list; when provided with `isAuthoritative: true`, enables lazy pruning. */
-  readonly authoritativeBotIds?: readonly string[]
-  readonly isAuthoritative?: boolean
-}
-
-export function useBotGroups(options: UseBotGroupsOptions = {}) {
-  const scope = usePreferencesScope(options.scope)
-  const repo = getPreferencesRepository()
-  const store = getWorkspaceStoreBinding(repo, scope)
-
-  const workspacePrefs = useSyncExternalStore(
-    store.subscribe,
-    store.getSnapshot,
-    getServerWorkspacePreferences,
-  )
-
-  const groups = workspacePrefs.botGroups.groups
-  const looseBotOrder = workspacePrefs.botGroups.looseBotOrder
-
-  // Lazy pruning against authoritative full bot list (syncing external localStorage).
-  const { edition, userId, teamId } = scope
-  const hasAuthoritativeList = Boolean(options.isAuthoritative && options.authoritativeBotIds)
-  const authoritativeBotIdsKey = options.authoritativeBotIds
-    ? options.authoritativeBotIds.join(',')
-    : ''
-
-  useEffect(() => {
-    if (!hasAuthoritativeList) return
-    const validSet = new Set(
-      authoritativeBotIdsKey ? authoritativeBotIdsKey.split(',').filter(Boolean) : [],
-    )
-    const effectScope: PreferencesScope = { edition, userId, teamId }
-    const current = repo.getWorkspacePreferences(effectScope)
-    const groupRes = pruneBotGroups(current.botGroups.groups, validSet)
-    const hasStaleLooseBot = current.botGroups.looseBotOrder.some((id) => !validSet.has(id))
-    const pinRes = prunePinnedByBotIds(current.sessions.pinned, validSet)
-    const hasStaleBotCollapse = current.sidebar.collapsedSessionGroups.some(
-      (key) => key.startsWith('bot:') && !validSet.has(key.slice(4)),
-    )
-    if (
-      !groupRes.changed
-      && !hasStaleLooseBot
-      && !pinRes.changed
-      && !hasStaleBotCollapse
-    ) {
-      return
-    }
-
-    repo.setWorkspacePreferences(effectScope, (latest) => {
-      const latestGroupRes = pruneBotGroups(latest.botGroups.groups, validSet)
-      const nextLooseBotOrder = latest.botGroups.looseBotOrder.filter((id) => validSet.has(id))
-      const looseOrderChanged = nextLooseBotOrder.length !== latest.botGroups.looseBotOrder.length
-      const latestPinRes = prunePinnedByBotIds(latest.sessions.pinned, validSet)
-      const nextCollapsedSessionGroups = latest.sidebar.collapsedSessionGroups.filter(
-        (key) => !key.startsWith('bot:') || validSet.has(key.slice(4)),
-      )
-      const collapseChanged =
-        nextCollapsedSessionGroups.length !== latest.sidebar.collapsedSessionGroups.length
-      if (
-        !latestGroupRes.changed
-        && !looseOrderChanged
-        && !latestPinRes.changed
-        && !collapseChanged
-      ) {
-        return latest
-      }
-      return {
-        ...latest,
-        botGroups: {
-          groups: latestGroupRes.groups,
-          looseBotOrder: nextLooseBotOrder,
-        },
-        sessions: {
-          ...latest.sessions,
-          pinned: latestPinRes.pinned,
-        },
-        sidebar: collapseChanged
-          ? { ...latest.sidebar, collapsedSessionGroups: nextCollapsedSessionGroups }
-          : latest.sidebar,
-      }
-    })
-  }, [hasAuthoritativeList, authoritativeBotIdsKey, repo, edition, userId, teamId])
-
-  const updateGroups = (updater: (current: readonly BotGroup[]) => readonly BotGroup[]) => {
-    repo.setWorkspacePreferences(scope, (current) => {
-      const nextGroups = updater(current.botGroups.groups)
-      if (nextGroups === current.botGroups.groups) return current
-      return {
-        ...current,
-        botGroups: {
-          ...current.botGroups,
-          groups: nextGroups,
-        },
-      }
-    })
-  }
-
-  return {
-    groups,
-    looseBotOrder,
-    setLooseBotOrder(nextOrder: readonly string[]) {
-      repo.setWorkspacePreferences(scope, (current) => {
-        const prev = current.botGroups.looseBotOrder
-        if (prev.length === nextOrder.length && prev.every((id, index) => id === nextOrder[index])) {
-          return current
-        }
-        return {
-          ...current,
-          botGroups: {
-            ...current.botGroups,
-            looseBotOrder: [...nextOrder],
-          },
-        }
-      })
-    },
-    project(orderedBotIds: readonly string[]): BotGroupsProjection {
-      return projectBotGroups(groups, orderedBotIds)
-    },
-    setGroups(nextGroups: readonly BotGroup[]) {
-      updateGroups(() => nextGroups)
-    },
-    mergeBots(sourceBotId: string, targetBotId: string, opts: CreateBotGroupOptions) {
-      updateGroups((current) => mergeBotsIntoGroup(current, sourceBotId, targetBotId, opts))
-    },
-    createGroup(botId: string, opts: CreateBotGroupOptions) {
-      updateGroups((current) => createGroupWithBot(current, botId, opts))
-    },
-    moveBotToGroup(botId: string, targetGroupId: string, targetIndex?: number) {
-      updateGroups((current) => moveBotToGroup(current, botId, targetGroupId, targetIndex))
-    },
-    moveBotToUnassigned(botId: string) {
-      updateGroups((current) => moveBotToUnassigned(current, botId))
-    },
-    renameGroup(groupId: string, name: string) {
-      updateGroups((current) => renameBotGroup(current, groupId, name))
-    },
-    reorderGroups(fromIndex: number, toIndex: number) {
-      updateGroups((current) => reorderBotGroups(current, fromIndex, toIndex))
-    },
-    reorderBotInGroup(groupId: string, fromIndex: number, toIndex: number) {
-      updateGroups((current) => reorderBotInGroup(current, groupId, fromIndex, toIndex))
-    },
-    ungroup(groupId: string) {
-      updateGroups((current) => ungroupBotGroup(current, groupId))
-    },
-    toggleCollapsed(groupId: string, collapsed?: boolean) {
-      updateGroups((current) => toggleBotGroupCollapsed(current, groupId, collapsed))
-    },
-    prune(validBotIds: ReadonlySet<string>) {
-      updateGroups((current) => {
-        const res = pruneBotGroups(current, validBotIds)
-        return res.changed ? res.groups : current
-      })
-    },
-    removeBot(botId: string) {
-      removeBotFromPreferences(botId, scope)
-    },
-  }
 }
 
 export interface UseSessionPreferencesOptions {

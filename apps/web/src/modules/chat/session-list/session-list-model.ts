@@ -19,15 +19,7 @@ import {
   type SidebarDragSnapshotBase,
 } from '@/shared/sidebar-dnd'
 
-export const SESSION_DRAG_MIME = 'application/x-memoh-session-drag'
-
 export type SessionDropZone = 'pinned' | 'sessions'
-
-export interface SessionDragPayload {
-  readonly sessionId: string
-  readonly botId: string
-  readonly sourceZone: SessionDropZone
-}
 
 export interface SessionListProps {
   readonly activeBotId?: string | null

@@ -1,14 +1,4 @@
-import {
-  Button,
-  ConfirmDialog,
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  useUiLabels,
-} from '@memohai/ui'
+import { ConfirmDialog, useUiLabels } from '@memohai/ui'
 import { Plus } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -33,12 +23,10 @@ import {
   useCreateProviderMutation,
   type ModelSource,
   type ProviderTemplateDomain,
-  type useProviderTemplatesQuery,
 } from '@/data'
 import { type Messages, useMessages } from '@/infra/i18n'
 import { form, type SettingsOption } from '@/shared/settings/form'
 import { SettingsForm } from '@/shared/settings/SettingsForm'
-import { NativePanel, settings, useNativePanel } from '@/shared/settings/native-panel'
 import { toastApiError } from '@/shared/feedback/toast-error'
 import { ProviderIcon } from '@/shared/icons'
 import type { ProviderRecord, ProviderTemplateRecord } from './gallery-sections'
@@ -328,46 +316,6 @@ async function submitAddProvider(params: {
   } catch (error) {
     toastApiError(error, m.common_saveFailed())
   }
-}
-
-type MediaProviderProps = Omit<AddProviderDialogProps, 'sources' | 'templates' | 'presetDomain'> & {
-  presetDomain: Exclude<ProviderTemplateDomain, 'llm'>
-  query: ReturnType<typeof useProviderTemplatesQuery>
-}
-
-// A speech, transcription or video provider needs a server template. Mounting
-// the custom LLM form before the catalog resolves would select the wrong API.
-export function MediaProviderDialog({ query, ...props }: MediaProviderProps) {
-  const m = useMessages()
-  const native = useNativePanel()
-  if (query.data?.some(template => template.id && template.domain === props.presetDomain)) {
-    return <AddProviderDialog {...props} templates={query.data} />
-  }
-  if (!props.open) return null
-  const loading = query.isFetching
-  const message = loading ? m.common_loading() : query.isError ? m.common_loadFailed() : m.provider_noTemplates()
-  const retry = () => void query.refetch()
-  if (native) {
-    return (
-      <NativePanel
-        name={`providers/add/${props.presetDomain}`}
-        title={m.provider_add()}
-        onBack={() => props.onOpenChange(false)}
-        loading={loading}
-        groups={[settings.group(undefined, settings.info(message),
-          !loading && settings.action('retry', m.common_retry(), retry))]}
-      />
-    )
-  }
-  return (
-    <Dialog open onOpenChange={props.onOpenChange}>
-      <DialogContent size="md" showClose>
-        <DialogHeader><DialogTitle>{m.provider_add()}</DialogTitle></DialogHeader>
-        <DialogBody>{message}</DialogBody>
-        {!loading && <DialogFooter><Button onClick={retry}>{m.common_retry()}</Button></DialogFooter>}
-      </DialogContent>
-    </Dialog>
-  )
 }
 
 export function AddProviderDialog({

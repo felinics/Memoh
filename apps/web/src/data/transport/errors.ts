@@ -358,10 +358,6 @@ export function apiErrorFault(error: unknown): ApiErrorFault | undefined {
   return undefined
 }
 
-export function isApiErrorAnswered(error: unknown): boolean {
-  return apiErrorStatus(error) !== undefined && apiErrorFault(error) !== 'canceled'
-}
-
 export function shouldPreserveIdempotencyKeyOnError(error: unknown): boolean {
   const status = apiErrorStatus(error)
   if (status === undefined) return true
@@ -504,22 +500,4 @@ export async function platformApiErrorFromResponse(
   fallback = 'Request failed, please try again later',
 ): Promise<PlatformApiError> {
   return platformApiError(response, await readResponseErrorBody(response), fallback)
-}
-
-export async function apiErrorFromResponse(
-  response: Response,
-  fallback = 'Request failed, please try again later',
-): Promise<Error & ErrorCorrelation & { status: number; cause?: unknown }> {
-  const body = await readResponseErrorBody(response)
-  const correlation = apiErrorCorrelation({ body, response })
-  const message = resolveApiErrorMessage(
-    body ? { ...asRecord(body), status: response.status } : { status: response.status },
-    fallback,
-  )
-
-  return Object.assign(new Error(message || fallback), {
-    ...correlation,
-    status: response.status,
-    cause: body,
-  })
 }
