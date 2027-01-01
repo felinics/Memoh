@@ -17,7 +17,6 @@ import {
   Select,
   SelectButton,
   fieldSelectWidth,
-  Textarea,
 } from '@memohai/ui'
 import { useState, type FormEvent } from 'react'
 import {
@@ -27,10 +26,8 @@ import {
   defaultCapabilityForm,
   defaultReasoningForm,
   reasoningFormFrom,
-  reasoningIsUncontrollable,
   resolveEditedOptionalNumber,
   useCreateModelMutation,
-  useUpdateModelByModelIdMutation,
   useUpdateModelMutation,
   type CapabilityForm,
   type ReasoningForm,
@@ -47,21 +44,12 @@ const UNSET = '__unset'
 const chatInputs = ['text', 'image'] as const
 const offOptions = ['accepted', 'rejected'] as const
 
-export interface ModelTypeOption {
-  readonly value: string
-  readonly label: string
-}
-
 export interface CreateModelDialogProps {
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
   readonly providerId: string
-  readonly clientType?: string
+  readonly clientType: string
   readonly editingModel?: ModelRecord | null
-  readonly typeOptions?: readonly ModelTypeOption[]
-  readonly defaultType?: string
-  readonly hideType?: boolean
-  readonly onCreated?: (modelId: string) => void
 }
 
 function modalityLabel(modality: string, m: Messages): string {
@@ -87,11 +75,8 @@ function offSupportLabel(off: string, m: Messages): string {
 }
 
 interface ModelFormState {
-  readonly type: string
   readonly modelId: string
   readonly name: string
-  readonly description: string
-  readonly dimensions: number | null
   readonly contextWindow: number | null
   readonly maxOutputTokens: number | null
   readonly capabilities: CapabilityForm
@@ -100,19 +85,15 @@ interface ModelFormState {
 
 function buildInitialModelForm(
   editingModel: ModelRecord | null | undefined,
-  defaultType: string,
 ): ModelFormState {
   if (editingModel) {
     const config = editingModel.config
     return {
-      type: editingModel.type || defaultType,
       modelId: editingModel.model_id ?? '',
       name:
         editingModel.name && editingModel.name !== editingModel.model_id
           ? editingModel.name
           : '',
-      description: config?.description ?? '',
-      dimensions: typeof config?.dimensions === 'number' ? config.dimensions : null,
       contextWindow: typeof config?.context_window === 'number' ? config.context_window : null,
       maxOutputTokens:
         typeof config?.max_output_tokens === 'number' ? config.max_output_tokens : null,
@@ -122,14 +103,11 @@ function buildInitialModelForm(
   }
 
   return {
-    type: defaultType,
     modelId: '',
     name: '',
-    description: '',
-    dimensions: null,
     contextWindow: null,
     maxOutputTokens: null,
-    capabilities: { ...defaultCapabilityForm(), toolCall: defaultType === 'chat' },
+    capabilities: defaultCapabilityForm(),
     reasoning: defaultReasoningForm(),
   }
 }
@@ -140,39 +118,29 @@ export function CreateModelDialog({
   providerId,
   clientType,
   editingModel = null,
-  typeOptions,
-  defaultType = 'chat',
-  hideType = false,
-  onCreated,
 }: CreateModelDialogProps) {
   const m = useMessages()
   const createModelMutation = useCreateModelMutation()
   const isActive = useProviderViewActive()
   const updateModelMutation = useUpdateModelMutation()
-  const updateByLegacyIdMutation = useUpdateModelByModelIdMutation()
-
-  const resolvedTypeOptions: readonly ModelTypeOption[] = typeOptions ?? [
-    { value: 'chat', label: m.models_type_chat() },
-    { value: 'embedding', label: m.models_type_embedding() },
-  ]
 
   const displayEditingModel = useRetainedValue(editingModel, open)
 
   const [form, setForm] = useState<ModelFormState>(() =>
-    buildInitialModelForm(displayEditingModel, defaultType),
+    buildInitialModelForm(displayEditingModel),
   )
   const [showMoreReasoning, setShowMoreReasoning] = useState(false)
   const [effortsPopoverOpen, setEffortsPopoverOpen] = useState(false)
   const [submittedOnce, setSubmittedOnce] = useState(false)
   const [prevSessionKey, setPrevSessionKey] = useState(
-    `${open}:${editingModel?.id ?? editingModel?.model_id ?? 'new'}:${defaultType}`,
+    `${open}:${editingModel?.id ?? 'new'}`,
   )
 
-  const currentSessionKey = `${open}:${editingModel?.id ?? editingModel?.model_id ?? 'new'}:${defaultType}`
+  const currentSessionKey = `${open}:${editingModel?.id ?? 'new'}`
   if (currentSessionKey !== prevSessionKey) {
     setPrevSessionKey(currentSessionKey)
     if (open) {
-      setForm(buildInitialModelForm(editingModel, defaultType))
+      setForm(buildInitialModelForm(editingModel))
       setShowMoreReasoning(false)
       setEffortsPopoverOpen(false)
       setSubmittedOnce(false)
@@ -180,7 +148,6 @@ export function CreateModelDialog({
   }
 
   const isEdit = Boolean(displayEditingModel)
-  const selectedType = form.type || defaultType
   const offersOff = clientType === 'openai-completions' || clientType === 'openai-responses'
   const efforts = REASONING_EFFORTS.filter(level => {
     if (clientType === 'anthropic-messages') return false
@@ -190,16 +157,12 @@ export function CreateModelDialog({
   })
   const defaultLevels = form.reasoning.off === 'accepted' ? ['none', ...form.reasoning.efforts] : form.reasoning.efforts
   const hasMore = offersOff || defaultLevels.length > 0
-  const dimensionsError =
-    selectedType === 'embedding' && form.dimensions !== null && form.dimensions < 1
-      ? m.models_dimensionsMin()
-      : ''
   const contextWindowError =
-    selectedType === 'chat' && form.contextWindow !== null && form.contextWindow < 1
+    form.contextWindow !== null && form.contextWindow < 1
       ? m.models_contextWindowMin()
       : ''
   const maxOutputTokensError =
-    selectedType === 'chat' && form.maxOutputTokens !== null && form.maxOutputTokens < 1
+    form.maxOutputTokens !== null && form.maxOutputTokens < 1
       ? m.models_maxOutputTokensMin()
       : ''
   const modelIdError = !form.modelId.trim() ? m.models_modelIdRequired() : ''
@@ -208,22 +171,20 @@ export function CreateModelDialog({
   const isSaving = pending !== null
 
   const canSubmit =
-    !dimensionsError
-    && !contextWindowError
+    !contextWindowError
     && !maxOutputTokensError
-    && (isEdit || (Boolean(selectedType) && Boolean(form.modelId.trim())))
+    && (isEdit || Boolean(form.modelId.trim()))
 
   function cancel() {
     if (!isRunning()) onOpenChange(false)
   }
 
   function toggleModality(
-    direction: 'input' | 'output',
     modality: CapabilityForm['input'][number],
     checked: boolean,
   ) {
     setForm((prev) => {
-      const current = prev.capabilities[direction]
+      const current = prev.capabilities.input
       const nextList = checked
         ? [...current.filter((item) => item !== modality), modality]
         : current.filter((item) => item !== modality)
@@ -231,7 +192,7 @@ export function CreateModelDialog({
         ...prev,
         capabilities: {
           ...prev.capabilities,
-          [direction]: nextList,
+          input: nextList,
         },
       }
     })
@@ -248,9 +209,7 @@ export function CreateModelDialog({
         reasoning: {
           ...prev.reasoning,
           efforts: orderedEfforts,
-          defaultEffort: prev.reasoning.defaultEffort === 'none' || orderedEfforts.includes(
-            prev.reasoning.defaultEffort as (typeof REASONING_EFFORTS)[number],
-          )
+          defaultEffort: prev.reasoning.defaultEffort === 'none' || orderedEfforts.some(level => level === prev.reasoning.defaultEffort)
             ? prev.reasoning.defaultEffort
             : '',
         },
@@ -266,18 +225,11 @@ export function CreateModelDialog({
 
   async function saveModel() {
     const fallback = editingModel
-    const resolvedType = selectedType || fallback?.type || 'chat'
     const resolvedModelId = form.modelId.trim() || fallback?.model_id || ''
     const resolvedName = form.name.trim()
-    if (!resolvedType || !resolvedModelId) return
+    if (!resolvedModelId) return
 
     const config = buildModelConfig({
-      type: resolvedType,
-      description: form.description,
-      dimensions: resolveEditedOptionalNumber(
-        form.dimensions,
-        isEdit ? fallback?.config?.dimensions : undefined,
-      ),
       contextWindow: resolveEditedOptionalNumber(
         form.contextWindow,
         isEdit ? fallback?.config?.context_window : undefined,
@@ -292,11 +244,9 @@ export function CreateModelDialog({
         efforts: efforts.filter(level => form.reasoning.efforts.includes(level)),
         off: offersOff ? form.reasoning.off : '',
       },
-      existing: isEdit ? fallback?.config : undefined,
     })
 
-    const basePayload = {
-      type: resolvedType as ModelRecord['type'],
+    const body = {
       model_id: resolvedModelId,
       config,
       ...(resolvedName && resolvedName !== resolvedModelId ? { name: resolvedName } : {}),
@@ -304,34 +254,9 @@ export function CreateModelDialog({
 
     try {
       if (isEdit && fallback) {
-        if (fallback.id) {
-          await updateModelMutation.mutateAsync({
-            id: fallback.id,
-            providerId,
-            body: {
-              ...basePayload,
-              provider_id: providerId,
-            },
-          })
-        } else {
-          await updateByLegacyIdMutation.mutateAsync({
-            modelId: fallback.model_id ?? resolvedModelId,
-            providerId,
-            body: {
-              ...basePayload,
-              provider_id: providerId,
-            },
-          })
-        }
+        await updateModelMutation.mutateAsync({ id: fallback.id, providerId, body })
       } else {
-        await createModelMutation.mutateAsync({
-          providerId,
-          body: {
-            ...basePayload,
-            provider_id: providerId,
-          },
-        })
-        if (isActive()) onCreated?.(resolvedModelId)
+        await createModelMutation.mutateAsync({ providerId, body })
       }
       if (isActive()) onOpenChange(false)
     } catch (error) {
@@ -354,21 +279,6 @@ export function CreateModelDialog({
         <DialogBody divided>
           <form id="create-model-form" inert={isSaving} onSubmit={(event) => void handleSubmit(event)}>
             <FormStack>
-              {!hideType && (
-                <FieldStack label={m.common_type()}>
-                  <Select<string>
-                    variant="field"
-                    label={m.common_type()}
-                    value={selectedType}
-                    placeholder={m.common_typePlaceholder()}
-                    options={resolvedTypeOptions}
-                    onValueChange={(nextVal) =>
-                      setForm((prev) => ({ ...prev, type: nextVal }))
-                    }
-                  />
-                </FieldStack>
-              )}
-
               <FieldStack
                 label={m.models_model()}
                 htmlFor="create-model-model-id"
@@ -408,256 +318,207 @@ export function CreateModelDialog({
                 />
               </FieldStack>
 
-              {selectedType !== 'chat' && (
-                <FieldStack
-                  label={
-                    <span>
-                      {m.models_description()}{' '}
-                      <span className="text-[12px] font-normal text-ink-3">
-                        ({m.common_optional()})
-                      </span>
-                    </span>
-                  }
-                  htmlFor="create-model-description"
-                >
-                  <Textarea
-                    id="create-model-description"
-                    rows={2}
-                    value={form.description}
-                    placeholder={m.models_descriptionPlaceholder()}
-                    onChange={(event) =>
-                      setForm((prev) => ({ ...prev, description: event.target.value }))
+              <FieldStack label={m.models_inputModalities()}>
+                <div className="flex flex-wrap gap-3.5 pt-0.5">
+                  {chatInputs.map((modality) => (
+                    <Checkbox
+                      key={modality}
+                      checked={form.capabilities.input.includes(modality)}
+                      disabled={modality === 'text'}
+                      label={modalityLabel(modality, m)}
+                      onCheckedChange={(checked) => toggleModality(modality, checked)}
+                    />
+                  ))}
+                </div>
+              </FieldStack>
+
+              <FieldStack label={m.models_capabilities()}>
+                <div className="flex flex-wrap gap-3.5 pt-0.5">
+                  <Checkbox
+                    checked={form.capabilities.toolCall}
+                    label={m.models_capability_toolCall()}
+                    onCheckedChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        capabilities: { ...prev.capabilities, toolCall: checked },
+                      }))
                     }
                   />
-                </FieldStack>
-              )}
-
-              {selectedType === 'embedding' && (
-                <FieldStack
-                  label={m.models_dimensions()}
-                  htmlFor="create-model-dimensions"
-                  error={dimensionsError || undefined}
-                >
-                  <NumberField
-                    id="create-model-dimensions"
-                    value={form.dimensions}
-                    placeholder={m.models_dimensionsPlaceholder()}
-                    min={1}
-                    showSteppers={false}
-                    format={{ useGrouping: false }}
-                    invalid={Boolean(dimensionsError)}
-                    onValueChange={(nextVal) =>
-                      setForm((prev) => ({ ...prev, dimensions: nextVal }))
+                  <Checkbox
+                    checked={form.reasoning.enabled}
+                    label={m.models_capability_reasoning()}
+                    onCheckedChange={(checked) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        reasoning: { ...prev.reasoning, enabled: checked },
+                      }))
                     }
                   />
-                </FieldStack>
-              )}
+                </div>
+              </FieldStack>
 
-              {selectedType === 'chat' && (
-                <>
-                  <FieldStack label={m.models_inputModalities()}>
-                    <div className="flex flex-wrap gap-3.5 pt-0.5">
-                      {chatInputs.map((modality) => (
-                        <Checkbox
-                          key={modality}
-                          checked={form.capabilities.input.includes(modality)}
-                          disabled={modality === 'text'}
-                          label={modalityLabel(modality, m)}
-                          onCheckedChange={(checked) => toggleModality('input', modality, checked)}
-                        />
-                      ))}
-                    </div>
-                  </FieldStack>
-
-                  <FieldStack label={m.models_capabilities()}>
-                    <div className="flex flex-wrap gap-3.5 pt-0.5">
-                      <Checkbox
-                        checked={form.capabilities.toolCall}
-                        label={m.models_capability_toolCall()}
-                        onCheckedChange={(checked) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            capabilities: { ...prev.capabilities, toolCall: checked },
-                          }))
+              {form.reasoning.enabled && efforts.length > 0 && (
+                <div className="space-y-4 rounded-xl border border-line p-3.5">
+                  <FieldStack
+                    label={m.models_reasoningEfforts()}
+                    help={
+                      form.reasoning.efforts.length === 0
+                        ? m.models_reasoningUncontrollableHint()
+                        : undefined
+                    }
+                  >
+                    <Popover open={effortsPopoverOpen} onOpenChange={setEffortsPopoverOpen}>
+                      <PopoverTrigger
+                        aria-label={m.models_reasoningEfforts()}
+                        render={
+                          <SelectButton placeholder={m.models_reasoningEffortsPlaceholder()}>
+                            {selectedEffortsText}
+                          </SelectButton>
                         }
                       />
-                      <Checkbox
-                        checked={form.reasoning.enabled}
-                        label={m.models_capability_reasoning()}
-                        onCheckedChange={(checked) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            reasoning: { ...prev.reasoning, enabled: checked },
-                          }))
-                        }
-                      />
-                    </div>
-                  </FieldStack>
-
-                  {form.reasoning.enabled && efforts.length > 0 && (
-                    <div className="space-y-4 rounded-xl border border-line p-3.5">
-                      <FieldStack
-                        label={m.models_reasoningEfforts()}
-                        help={
-                          reasoningIsUncontrollable(form.reasoning)
-                            ? m.models_reasoningUncontrollableHint()
-                            : undefined
-                        }
-                      >
-                        <Popover open={effortsPopoverOpen} onOpenChange={setEffortsPopoverOpen}>
-                          <PopoverTrigger
-                            aria-label={m.models_reasoningEfforts()}
-                            render={
-                              <SelectButton placeholder={m.models_reasoningEffortsPlaceholder()}>
-                                {selectedEffortsText}
-                              </SelectButton>
-                            }
-                          />
-                          <PopoverContent width={fieldSelectWidth} className="max-w-[calc(100vw-24px)] p-2">
-                            <div className="flex flex-col gap-1">
-                              {efforts.map((effort) => (
-                                <div
-                                  key={effort}
-                                  className="rounded-lg px-2 py-1.5 hover:bg-hover-soft"
-                                >
-                                  <Checkbox
-                                    checked={form.reasoning.efforts.includes(effort)}
-                                    label={formatReasoningEffortLabel(effort, m)}
-                                    onCheckedChange={(checked) => toggleEffort(effort, checked)}
-                                    labelClassName="w-full"
-                                  />
-                                </div>
-                              ))}
+                      <PopoverContent width={fieldSelectWidth} className="max-w-[calc(100vw-24px)] p-2">
+                        <div className="flex flex-col gap-1">
+                          {efforts.map((effort) => (
+                            <div
+                              key={effort}
+                              className="rounded-lg px-2 py-1.5 hover:bg-hover-soft"
+                            >
+                              <Checkbox
+                                checked={form.reasoning.efforts.includes(effort)}
+                                label={formatReasoningEffortLabel(effort, m)}
+                                onCheckedChange={(checked) => toggleEffort(effort, checked)}
+                                labelClassName="w-full"
+                              />
                             </div>
-                          </PopoverContent>
-                        </Popover>
-                      </FieldStack>
+                          ))}
+                        </div>
+                      </PopoverContent>
+                    </Popover>
+                  </FieldStack>
 
-                      {hasMore && (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="xs"
-                            className="-ml-2 text-ink-2 hover:text-ink"
-                            onClick={() => setShowMoreReasoning((prev) => !prev)}
-                          >
-                            {showMoreReasoning ? m.models_reasoningLess() : m.models_reasoningMore()}
-                          </Button>
-                      )}
-
-                      {showMoreReasoning && hasMore && (
-                        <FormStack>
-                          {offersOff && (
-                            <FieldStack label={m.models_reasoningOff()}>
-                              <Select<string>
-                                variant="field"
-                                label={m.models_reasoningOff()}
-                                value={form.reasoning.off || 'rejected'}
-                                options={[
-                                  ...offOptions.map((off) => ({
-                                    value: off,
-                                    label: offSupportLabel(off, m),
-                                  })),
-                                ]}
-                                onValueChange={(nextVal) =>
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    reasoning: {
-                                      ...prev.reasoning,
-                                      off: nextVal,
-                                    },
-                                  }))
-                                }
-                              />
-                            </FieldStack>
-                          )}
-                          {defaultLevels.length > 0 && (
-                            <FieldStack label={m.models_reasoningDefaultEffort()}>
-                              <Select<string>
-                                variant="field"
-                                label={m.models_reasoningDefaultEffort()}
-                                value={
-                                  defaultLevels.includes(form.reasoning.defaultEffort)
-                                    ? form.reasoning.defaultEffort
-                                    : UNSET
-                                }
-                                options={[
-                                  { value: UNSET, label: m.models_notStated() },
-                                  ...defaultLevels.map((effort) => ({
-                                    value: effort,
-                                    label: formatReasoningEffortLabel(effort, m),
-                                  })),
-                                ]}
-                                onValueChange={(nextVal) =>
-                                  setForm((prev) => ({
-                                    ...prev,
-                                    reasoning: {
-                                      ...prev.reasoning,
-                                      defaultEffort: nextVal === UNSET ? '' : nextVal,
-                                    },
-                                  }))
-                                }
-                              />
-                            </FieldStack>
-                          )}
-                        </FormStack>
-                      )}
-                    </div>
+                  {hasMore && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        className="-ml-2 text-ink-2 hover:text-ink"
+                        onClick={() => setShowMoreReasoning((prev) => !prev)}
+                      >
+                        {showMoreReasoning ? m.models_reasoningLess() : m.models_reasoningMore()}
+                      </Button>
                   )}
 
-                  <FieldStack
-                    label={
-                      <span>
-                        {m.models_contextWindow()}{' '}
-                        <span className="text-[12px] font-normal text-ink-3">
-                          ({m.common_optional()})
-                        </span>
-                      </span>
-                    }
-                    htmlFor="create-model-context-window"
-                    error={contextWindowError || undefined}
-                  >
-                    <NumberField
-                      id="create-model-context-window"
-                      value={form.contextWindow}
-                      min={1}
-                      showSteppers={false}
-                      format={{ useGrouping: false }}
-                      invalid={Boolean(contextWindowError)}
-                      placeholder={m.models_contextWindowPlaceholder()}
-                      onValueChange={(nextVal) =>
-                        setForm((prev) => ({ ...prev, contextWindow: nextVal }))
-                      }
-                    />
-                  </FieldStack>
-
-                  <FieldStack
-                    label={
-                      <span>
-                        {m.models_maxOutputTokens()}{' '}
-                        <span className="text-[12px] font-normal text-ink-3">
-                          ({m.common_optional()})
-                        </span>
-                      </span>
-                    }
-                    htmlFor="create-model-max-output-tokens"
-                    error={maxOutputTokensError || undefined}
-                  >
-                    <NumberField
-                      id="create-model-max-output-tokens"
-                      value={form.maxOutputTokens}
-                      min={1}
-                      showSteppers={false}
-                      format={{ useGrouping: false }}
-                      invalid={Boolean(maxOutputTokensError)}
-                      placeholder={m.models_maxOutputTokensPlaceholder()}
-                      onValueChange={(nextVal) =>
-                        setForm((prev) => ({ ...prev, maxOutputTokens: nextVal }))
-                      }
-                    />
-                  </FieldStack>
-                </>
+                  {showMoreReasoning && hasMore && (
+                    <FormStack>
+                      {offersOff && (
+                        <FieldStack label={m.models_reasoningOff()}>
+                          <Select<string>
+                            variant="field"
+                            label={m.models_reasoningOff()}
+                            value={form.reasoning.off || 'rejected'}
+                            options={[
+                              ...offOptions.map((off) => ({
+                                value: off,
+                                label: offSupportLabel(off, m),
+                              })),
+                            ]}
+                            onValueChange={(nextVal) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                reasoning: {
+                                  ...prev.reasoning,
+                                  off: nextVal,
+                                },
+                              }))
+                            }
+                          />
+                        </FieldStack>
+                      )}
+                      {defaultLevels.length > 0 && (
+                        <FieldStack label={m.models_reasoningDefaultEffort()}>
+                          <Select<string>
+                            variant="field"
+                            label={m.models_reasoningDefaultEffort()}
+                            value={
+                              defaultLevels.includes(form.reasoning.defaultEffort)
+                                ? form.reasoning.defaultEffort
+                                : UNSET
+                            }
+                            options={[
+                              { value: UNSET, label: m.models_notStated() },
+                              ...defaultLevels.map((effort) => ({
+                                value: effort,
+                                label: formatReasoningEffortLabel(effort, m),
+                              })),
+                            ]}
+                            onValueChange={(nextVal) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                reasoning: {
+                                  ...prev.reasoning,
+                                  defaultEffort: nextVal === UNSET ? '' : nextVal,
+                                },
+                              }))
+                            }
+                          />
+                        </FieldStack>
+                      )}
+                    </FormStack>
+                  )}
+                </div>
               )}
+
+              <FieldStack
+                label={
+                  <span>
+                    {m.models_contextWindow()}{' '}
+                    <span className="text-[12px] font-normal text-ink-3">
+                      ({m.common_optional()})
+                    </span>
+                  </span>
+                }
+                htmlFor="create-model-context-window"
+                error={contextWindowError || undefined}
+              >
+                <NumberField
+                  id="create-model-context-window"
+                  value={form.contextWindow}
+                  min={1}
+                  showSteppers={false}
+                  format={{ useGrouping: false }}
+                  invalid={Boolean(contextWindowError)}
+                  placeholder={m.models_contextWindowPlaceholder()}
+                  onValueChange={(nextVal) =>
+                    setForm((prev) => ({ ...prev, contextWindow: nextVal }))
+                  }
+                />
+              </FieldStack>
+
+              <FieldStack
+                label={
+                  <span>
+                    {m.models_maxOutputTokens()}{' '}
+                    <span className="text-[12px] font-normal text-ink-3">
+                      ({m.common_optional()})
+                    </span>
+                  </span>
+                }
+                htmlFor="create-model-max-output-tokens"
+                error={maxOutputTokensError || undefined}
+              >
+                <NumberField
+                  id="create-model-max-output-tokens"
+                  value={form.maxOutputTokens}
+                  min={1}
+                  showSteppers={false}
+                  format={{ useGrouping: false }}
+                  invalid={Boolean(maxOutputTokensError)}
+                  placeholder={m.models_maxOutputTokensPlaceholder()}
+                  onValueChange={(nextVal) =>
+                    setForm((prev) => ({ ...prev, maxOutputTokens: nextVal }))
+                  }
+                />
+              </FieldStack>
             </FormStack>
           </form>
         </DialogBody>

@@ -1,6 +1,6 @@
 import { create, equals } from '@bufbuild/protobuf'
-import { AuthMode, CatalogManagementState, CatalogRefreshStatus, ModelSpecSchema, type LlmProvider } from '@memoh/api-sdk'
-import type { ModelsGetResponse, ModelsModelConfig, ProvidersCreateRequest, ProvidersGetResponse, ProvidersUpdateRequest } from '@memohai/sdk'
+import { AuthMode, CatalogManagementState, CatalogRefreshStatus, ModelSpecSchema, type LlmProvider, type ModelSpec } from '@memoh/api-sdk'
+import type { ModelConfig } from '../integrations/model-config'
 import { getMessages } from '@/infra/i18n'
 import { UserFacingError } from '../transport/errors'
 import { providerClient } from '../v2'
@@ -10,9 +10,16 @@ const protocols = {
   geminiInteractions: 'google-generative-ai', deepSeekResponses: 'deepseek-responses',
 } as const
 
-export const supportedProtocols = new Set<string>(Object.values(protocols))
+export interface ProviderInput {
+  name: string
+  client_type: string
+  config: { base_url: string; api_key?: string }
+  enable?: boolean
+}
 
-export function providerRecord(provider: LlmProvider): ProvidersGetResponse & { layeredCatalog?: boolean } {
+export type ProviderUpdate = ProviderInput | { enable: boolean; name?: never; config?: never }
+
+export function providerRecord(provider: LlmProvider) {
   const config = provider.protocolConfig
   if (!config.case || config.case === 'acp') throw new Error('Unsupported provider protocol')
   return {
@@ -22,25 +29,23 @@ export function providerRecord(provider: LlmProvider): ProvidersGetResponse & { 
   }
 }
 
-type Spec = LlmProvider['models'][number]
-export function modelRecord(providerId: string, spec: Spec): ModelsGetResponse {
+export function modelRecord(providerId: string, spec: ModelSpec) {
   const levels = spec.effort?.supportedLevels ?? []
   const efforts = levels.filter(level => level !== 'none')
   const supportsReasoning = spec.supportsReasoning ?? levels.length > 0
   return {
     id: JSON.stringify([providerId, spec.id]), provider_id: providerId, model_id: spec.id,
-    name: spec.displayName || spec.id, type: 'chat', enable: true,
+    name: spec.displayName || spec.id,
     config: {
       context_window: spec.contextWindow === undefined ? undefined : Number(spec.contextWindow),
       max_output_tokens: spec.maxOutputTokens === undefined ? undefined : Number(spec.maxOutputTokens),
-      modalities: { input: spec.supportsVision ? ['text', 'image'] : ['text'], output: ['text'] },
+      modalities: { input: spec.supportsVision ? ['text', 'image'] : ['text'] },
       tool_call: spec.supportsTools ?? true,
       reasoning: supportsReasoning ? {
         efforts, off: levels.includes('none') ? 'accepted' : 'rejected',
         default: { effort: spec.effort?.defaultLevel },
       } : undefined,
-    },
-    reasoning: { supported: supportsReasoning, efforts, default_effort: spec.effort?.defaultLevel, can_disable: levels.includes('none') },
+    } satisfies ModelConfig,
   }
 }
 
@@ -67,9 +72,9 @@ export async function getCatalog(teamId: string, providerId: string, signal?: Ab
   }
 }
 
-function protocolConfig(body: ProvidersUpdateRequest, previous?: LlmProvider) {
+function protocolConfig(body: ProviderInput, previous?: LlmProvider) {
   const key = Object.entries(protocols).find(([, name]) => name === body.client_type)?.[0]
-  const baseUrl = String(body.config?.base_url ?? '').trim()
+  const baseUrl = body.config.base_url.trim()
   const old = previous && structuredClone(previous.protocolConfig)
   if (old?.case && old.case !== 'acp' && old.case === key) {
     old.value.baseUrl = baseUrl
@@ -82,8 +87,8 @@ function protocolConfig(body: ProvidersUpdateRequest, previous?: LlmProvider) {
   }
 }
 
-export async function createProvider(teamId: string, body: ProvidersCreateRequest & { enable?: boolean }) {
-  const apiKey = String(body.config?.api_key ?? '').trim()
+export async function createProvider(teamId: string, body: ProviderInput) {
+  const apiKey = body.config?.api_key?.trim() ?? ''
   const { provider } = await providerClient.createProvider({
     displayName: body.name, protocolConfig: protocolConfig(body), enabled: body.enable ?? true,
     apiKey, authMode: apiKey ? AuthMode.API_KEY : AuthMode.NONE,
@@ -92,12 +97,12 @@ export async function createProvider(teamId: string, body: ProvidersCreateReques
   return providerRecord(provider)
 }
 
-export async function updateProvider(teamId: string, providerId: string, body: ProvidersUpdateRequest) {
-  const apiKey = String(body.config?.api_key ?? '').trim()
+export async function updateProvider(teamId: string, providerId: string, body: ProviderUpdate) {
+  const apiKey = body.config?.api_key?.trim() ?? ''
   const previous = body.config ? await getProvider(teamId, providerId) : undefined
   const { provider } = await providerClient.updateProvider({
     providerId, displayName: body.name, enabled: body.enable,
-    protocolConfig: previous ? protocolConfig(body, previous) : undefined,
+    protocolConfig: body.config ? protocolConfig(body, previous) : undefined,
     ...(apiKey ? { apiKey, authMode: AuthMode.API_KEY } : {}),
   }, options(teamId))
   if (!provider) throw new Error('Missing updated provider')
@@ -134,8 +139,8 @@ export async function refreshCatalog(teamId: string, providerId: string) {
   return { status, created, updated, skipped: synced - created - updated, synced, deleted: previous.size }
 }
 
-type ModelInput = { model_id?: string; name?: string; config?: ModelsModelConfig }
-export async function editCatalog(teamId: string, providerId: string | undefined, existingId?: string, input?: ModelInput) {
+export type ModelInput = { model_id?: string; name?: string; config?: ModelConfig }
+export async function editCatalog(teamId: string, providerId: string, existingId?: string, input?: ModelInput) {
   if (!providerId) throw new Error('Missing provider')
   const { models, layered } = await getCatalog(teamId, providerId)
   if (layered) throw new UserFacingError(getMessages().models_layeredCatalogHint())

@@ -1,16 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  MANUAL_LLM_CLIENT_TYPE_LIST,
+  LLM_CLIENT_TYPE_LIST,
   apiErrorCorrelation,
-  isManagedOAuthClientType,
   modelSourceNeedsApiKey,
   parseMemohError,
-  providerCatalogEntry,
-  providerSource,
   useCreateProviderMutation,
   useDeleteProviderMutation,
   useTestProviderMutation,
+  useSyncProviderMutation,
   useUpdateProviderMutation,
 } from '@/data'
 import { getMessages, useMessages } from '@/infra/i18n'
@@ -26,12 +24,10 @@ import {
 } from './gallery-sections'
 import type { ModelsDetailViewProps } from './ModelsDetailView'
 import { isLocalEndpoint } from './endpoint'
-import { useProviderAuthorization } from './useProviderAuthorization'
 import { useProviderDraft } from './useProviderDraft'
-import { appliedCatalogRefresh, useProviderModelCatalog } from './useProviderModelCatalog'
+import { appliedCatalogRefresh } from './useProviderModelCatalog'
 import { useProviderViewActive } from './useProviderViewActive'
-
-type ProviderWrite = Pick<ProviderRecord, 'name' | 'client_type' | 'config' | 'metadata' | 'enable'>
+import type { ProviderInput, ProviderUpdate } from '@/data/chat/provider-api'
 
 export function useModelProviderEditor({
   provider, onProviderChange, onMaterialized, onDeleted, onDirtyChange,
@@ -41,66 +37,34 @@ export function useModelProviderEditor({
   const create = useCreateProviderMutation()
   const update = useUpdateProviderMutation()
   const remove = useDeleteProviderMutation()
-  const { importProviderModels, syncProviderModelCatalog } = useProviderModelCatalog()
+  const syncProvider = useSyncProviderMutation()
   const { pending, run } = useFormAction<'save' | 'enable' | 'delete'>()
   const editLoading = pending !== null || create.isPending || update.isPending
-  const source = providerSource(provider)
-  const oauth = isManagedOAuthClientType(provider.client_type)
-  const creating = useRef<Promise<ProviderRecord> | null>(null)
 
-  async function importModels(record: ProviderRecord) {
+  async function createRecord(body: ProviderInput) {
+    const created = await create.mutateAsync({ body })
+    if (!created.id) throw new Error('provider creation returned no id')
+    if (isActive()) onMaterialized(created)
+    if (!created.enable || body.enable === false) return true
     try {
-      return Boolean(appliedCatalogRefresh(await importProviderModels(record)))
+      return Boolean(appliedCatalogRefresh(await syncProvider.mutateAsync({ id: created.id })))
     } catch (error) {
       if (isActive()) toastApiError(error, m.models_importFailed())
       return false
     }
   }
 
-  async function createRecord(data: ProviderWrite, enable: boolean, importAfterCreate: boolean) {
-    const created = await create.mutateAsync({
-      body: {
-        enable,
-        name: data.name ?? provider.name ?? '',
-        client_type: data.client_type ?? provider.client_type ?? '',
-        config: data.config ?? provider.config ?? {},
-        metadata: data.metadata ?? provider.metadata ?? {},
-        ...(provider.icon ? { icon: provider.icon } : {}),
-      },
-    })
-
-    if (!created.id) throw new Error('provider creation returned no id')
-
-    if (isActive()) onMaterialized(created)
-    if (created.enable !== false && enable && importAfterCreate) await importModels(created)
-    return created
-  }
-
-  // Authorizing and saving can both materialize the same source.
-  async function materialize(data: ProviderWrite, enable: boolean, importAfterCreate: boolean) {
-    if (provider.id) return provider
-    if (creating.current) return creating.current
-    const request = createRecord(data, enable, importAfterCreate)
-    creating.current = request
-    try {
-      return await request
-    } finally {
-      creating.current = null
-    }
-  }
-
-  async function updateRecord(id: string, body: ProviderWrite) {
+  async function updateRecord(id: string, body: ProviderUpdate) {
     const saved = await update.mutateAsync({ id, body })
     if (isActive()) onProviderChange(saved)
   }
 
-  async function saveProvider(payload: ProviderWrite) {
+  async function saveProvider(payload: ProviderInput) {
     try {
       let imported = true
       const saved = await run('save', async () => {
         if (!provider.id) {
-          const created = await materialize(payload, payload.enable !== false, false)
-          if (created.enable !== false && payload.enable !== false) imported = await importModels(created)
+          imported = await createRecord(payload)
         } else {
           await updateRecord(provider.id, payload)
         }
@@ -113,12 +77,7 @@ export function useModelProviderEditor({
   }
 
   const manual = useModelConfiguration({
-    provider, editable: !oauth && !provider.managed, editLoading, isActive, saveProvider, onDirtyChange,
-  })
-  const authorization = useProviderAuthorization({
-    provider, visible: oauth && !provider.managed, isActive,
-    syncModels: async id => appliedCatalogRefresh(await syncProviderModelCatalog(id)),
-    ensureProvider: () => materialize(provider, provider.enable !== false, false),
+    provider, editLoading, isActive, saveProvider, onDirtyChange,
   })
 
   async function toggleEnable(next: boolean) {
@@ -129,7 +88,7 @@ export function useModelProviderEditor({
     onProviderChange({ ...provider, enable: next })
     try {
       if (provider.id) await updateRecord(provider.id, { enable: next })
-      else await materialize(manual.draftPayload(), next, Boolean(source) || manual.canListModels)
+      else await createRecord({ ...manual.draftPayload(), enable: next })
     } catch (error) {
       if (!isActive()) return
       if (provider.id || next) onProviderChange(provider)
@@ -138,7 +97,7 @@ export function useModelProviderEditor({
   }
 
   async function deleteProvider() {
-    if (!provider.id || provider.managed) return
+    if (!provider.id) return
     try {
       await remove.mutateAsync({ id: provider.id })
       if (!isActive()) return
@@ -152,7 +111,6 @@ export function useModelProviderEditor({
   return {
     state: {
       configuration: manual.configuration,
-      authorization,
     },
     editLoading,
     onToggle: (next: boolean) => run('enable', () => toggleEnable(next)),
@@ -178,10 +136,9 @@ function valuesFromProvider(provider: ProviderRecord) {
 
 interface ConfigurationOptions {
   provider: ProviderRecord
-  editable: boolean
   editLoading: boolean
   isActive: () => boolean
-  saveProvider: (payload: ProviderWrite) => Promise<boolean>
+  saveProvider: (payload: ProviderInput) => Promise<boolean>
   onDirtyChange?: (dirty: boolean) => void
 }
 
@@ -202,7 +159,7 @@ const EMPTY_TEST_STATE: TestState = {
 }
 
 function useModelConfiguration({
-  provider, editable, editLoading, isActive, saveProvider, onDirtyChange,
+  provider, editLoading, isActive, saveProvider, onDirtyChange,
 }: ConfigurationOptions) {
   const m = useMessages()
   const testProviderMutation = useTestProviderMutation()
@@ -211,27 +168,25 @@ function useModelConfiguration({
   const draft = useProviderDraft(provider.id ?? '', valuesFromProvider(provider))
   const { name, config: fields, baseline } = draft
   const hasStoredKey = provider.config?.has_secret === true
-  const catalogEntry = providerCatalogEntry(provider)
+  const catalogEntry = provider.source
   const requiresApiKey = !isLocalEndpoint(fields.baseUrl) && provider.config?.no_auth !== true && (!catalogEntry || modelSourceNeedsApiKey(catalogEntry))
 
   const nameError = !name.trim() ? m.provider_nameRequired() : undefined
   const clientTypeError = !fields.clientType.trim() ? m.provider_clientTypeRequired() : undefined
   const baseUrlError = !fields.baseUrl.trim() ? m.provider_urlRequired() : undefined
   const apiKeyError = requiresApiKey && !fields.apiKey.trim() && !hasStoredKey ? m.provider_apiKeyRequired() : undefined
-  const validationError = editable ? nameError || clientTypeError || baseUrlError || apiKeyError : undefined
+  const validationError = nameError || clientTypeError || baseUrlError || apiKeyError
 
   const hasChanges = name !== baseline.name
     || fields.clientType !== baseline.config.clientType
     || fields.baseUrl !== baseline.config.baseUrl
     || Boolean(fields.apiKey.trim())
-  const dirty = editable && hasChanges
   useEffect(() => {
-    onDirtyChange?.(dirty)
-  }, [dirty, onDirtyChange])
+    onDirtyChange?.(hasChanges)
+  }, [hasChanges, onDirtyChange])
 
-  function draftPayload(): ProviderWrite {
-    if (!editable) return provider
-    const config: Record<string, unknown> = { base_url: fields.baseUrl.trim() }
+  function draftPayload(): ProviderInput {
+    const config: ProviderInput['config'] = { base_url: fields.baseUrl.trim() }
     if (fields.apiKey.trim()) config.api_key = fields.apiKey.trim()
     return {
       name: name.trim(), client_type: fields.clientType, config,
@@ -306,14 +261,13 @@ function useModelConfiguration({
           : 'idle'
 
   function configuration() {
-    if (!editable) return null
     const disabled = editLoading
     const showErrors = hasChanges || !isDraft
     const inputs: FormInput[] = [
       form.field('name', m.common_name(), name, draft.setName, {
         disabled, hint: m.common_namePlaceholder(), error: showErrors ? nameError : undefined,
       }),
-      form.choice('type', m.provider_clientType(), fields.clientType, MANUAL_LLM_CLIENT_TYPE_LIST,
+      form.choice('type', m.provider_clientType(), fields.clientType, LLM_CLIENT_TYPE_LIST,
         value => updateEndpoint('clientType', value), {
           disabled, hint: m.models_clientTypePlaceholder(), error: showErrors ? clientTypeError : undefined,
         }),
@@ -337,7 +291,6 @@ function useModelConfiguration({
   return {
     draftPayload,
     validationError,
-    canListModels: editable && (!requiresApiKey || hasStoredKey || Boolean(fields.apiKey.trim())),
     configuration: configuration(),
   }
 }

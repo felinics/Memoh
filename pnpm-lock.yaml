@@ -68,9 +68,6 @@ importers:
       '@memohai/icon':
         specifier: workspace:*
         version: link:../../packages/icons
-      '@memohai/sdk':
-        specifier: workspace:*
-        version: link:../../packages/sdk
       '@memohai/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -263,8 +260,6 @@ importers:
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
-
-  packages/sdk: {}
 
   packages/ui:
     dependencies:

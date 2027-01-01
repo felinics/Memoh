@@ -435,28 +435,6 @@ export function resolveApiError(
   }
 }
 
-export function withErrorResponse(error: unknown, response: Response | undefined): unknown {
-  const correlation = apiErrorCorrelation({ error, response })
-  const status = response?.status
-  const isHtml = isHtmlErrorPayload(error)
-    || (response?.headers.get('content-type')?.toLowerCase().includes('text/html') ?? false)
-
-  if (isHtml && typeof status === 'number') {
-    return {
-      status,
-      message: DEFAULT_STATUS_MESSAGES[status] ?? `Gateway error (${status})`,
-      ...correlation,
-    }
-  }
-
-  if (!correlation.requestId && !correlation.traceId) return error
-  if (error instanceof Error) return Object.assign(error, correlation)
-  return {
-    ...(asRecord(error) ?? { message: typeof error === 'string' && !isHtmlErrorPayload(error) ? error : undefined }),
-    ...correlation,
-  }
-}
-
 async function readResponseErrorBody(response: Response): Promise<unknown> {
   const contentType = response.headers.get('content-type')?.toLowerCase() ?? ''
   if (contentType.includes('text/html')) return undefined

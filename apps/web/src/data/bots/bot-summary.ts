@@ -1,6 +1,13 @@
-import type { BotsBot } from '@memohai/sdk'
-
-export type { BotsBot }
+export interface BotsBot {
+  readonly id: string
+  readonly name?: string
+  readonly display_name?: string
+  readonly avatar_url?: string
+  readonly metadata?: Record<string, unknown>
+  readonly status?: string
+  readonly is_active?: boolean
+  readonly current_user_permissions?: readonly string[]
+}
 
 export interface BotSummary {
   readonly id: string

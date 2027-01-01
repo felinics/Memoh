@@ -13,11 +13,8 @@ import { useState } from 'react'
 import {
   MODEL_SOURCES,
   findModelSource,
-  groupModelSources,
   isMonochromeLogo,
   modelSourceLogo,
-  providerCatalogEntry,
-  providerDraftFromSource,
   providerGalleryEntry,
   providerLogo,
   useModelsQuery,
@@ -41,8 +38,6 @@ import { MobileProviderList, MobileProviderListSkeleton } from './MobileProvider
 import { ModelsDetailView } from './ModelsDetailView'
 import { ProviderSectionGroup } from './ProviderSectionGroup'
 
-import { supportedProtocols } from '@/data/chat/provider-api'
-const sources = MODEL_SOURCES.filter(source => supportedProtocols.has(source.client_type))
 const PAGE_SIZE = 20
 
 type GalleryCard =
@@ -58,8 +53,7 @@ function sourceSubtitle(item: ModelSource): string {
 }
 
 function providerSubtitle(provider: ProviderRecord): string {
-  if (provider.managed) return ''
-  const baseUrl = (provider.config as Record<string, unknown> | undefined)?.base_url
+  const baseUrl = provider.config.base_url
   if (typeof baseUrl === 'string' && baseUrl) {
     return baseUrl.replace(/^https?:\/\//, '')
   }
@@ -144,7 +138,7 @@ export function ModelsTabPanel({
     if (entry) configuredEntryIds.add(entry.id)
   }
 
-  const availableSources = sources.filter((item) => !configuredEntryIds.has(item.id))
+  const availableSources = MODEL_SOURCES.filter((item) => !configuredEntryIds.has(item.id))
 
   const modelCountByProvider = new Map<string, number>()
   for (const model of modelsQuery.data ?? []) {
@@ -168,13 +162,15 @@ export function ModelsTabPanel({
     if (key.startsWith('source:')) {
       const sourceId = key.slice('source:'.length)
       // If just materialized from this draft, keep showing the materialized provider until route catches up.
-      if (activeOptimistic) {
-        const entry = providerCatalogEntry(activeOptimistic)
-        if (entry?.id === sourceId) return activeOptimistic
+      if (activeOptimistic && materializedAlias?.fromKey === key && materializedAlias.toKey === activeOptimistic.id) {
+        return activeOptimistic
       }
       const sourceEntry = findModelSource(sourceId)
       if (!sourceEntry) return null
-      return providerDraftFromSource(sourceEntry) as ProviderRecord
+      return {
+        name: sourceEntry.name, client_type: sourceEntry.client_type, enable: false,
+        config: { base_url: sourceEntry.base_url }, source: sourceEntry,
+      }
     }
     return catalogProviders.find((item) => item.id === key) ?? null
   }
@@ -281,8 +277,6 @@ export function ModelsTabPanel({
       )
     : availableSources
 
-  const { subscriptions, others } = groupModelSources(filteredSources)
-
   const gallerySections: CardSection[] = [
     {
       key: 'configured',
@@ -294,18 +288,9 @@ export function ModelsTabPanel({
       })),
     },
     {
-      key: 'subscriptions',
-      title: m.provider_gallery_subscriptions(),
-      items: subscriptions.map((source) => ({
-        kind: 'source' as const,
-        key: `source:${source.id}`,
-        source,
-      })),
-    },
-    {
       key: 'others',
       title: m.provider_gallery_others(),
-      items: others.map((source) => ({
+      items: filteredSources.map((source) => ({
         kind: 'source' as const,
         key: `source:${source.id}`,
         source,
@@ -550,7 +535,7 @@ export function ModelsTabPanel({
           open={addOpen}
           onOpenChange={onAddOpenChange}
           providers={catalogProviders}
-          sources={sources}
+          sources={MODEL_SOURCES}
         />
       </div>
     </TargetScope>

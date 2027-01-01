@@ -23,10 +23,8 @@ import {
   useIsCodeFenceIncomplete,
   type StreamdownProps,
 } from 'streamdown'
-import { useSiteIconQuery } from '@/data'
 import { useMessages } from '@/infra/i18n'
 import { InlineImage } from '@/shared/InlineImage'
-import { useTheme } from '@/shared/theme'
 import { ImageLightboxDialog } from '../dialog/ImageLightboxDialog'
 import { ChatCodeBlock } from './ChatCodeBlock'
 import { isFenceClose, parseFenceOpen, type OpenFence } from './fence'
@@ -58,8 +56,6 @@ const LANG_CLASS_RE = /language-([a-zA-Z0-9_+#.-]+)/
 
 export interface MarkdownRenderContextValue {
   readonly allowTargets?: boolean
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenWorkspaceFile?: (path: string) => void
   readonly onOpenBrowserPreview?: (address: string) => void
 }
@@ -74,8 +70,6 @@ export interface MarkdownRenderContextProviderProps extends MarkdownRenderContex
 
 export function MarkdownRenderContextProvider({
   allowTargets,
-  botId,
-  teamId,
   onOpenWorkspaceFile,
   onOpenBrowserPreview,
   children,
@@ -83,12 +77,10 @@ export function MarkdownRenderContextProvider({
   const value = useMemo<MarkdownRenderContextValue>(
     () => ({
       allowTargets,
-      botId,
-      teamId,
       onOpenWorkspaceFile,
       onOpenBrowserPreview,
     }),
-    [allowTargets, botId, teamId, onOpenWorkspaceFile, onOpenBrowserPreview],
+    [allowTargets, onOpenWorkspaceFile, onOpenBrowserPreview],
   )
   return (
     <MarkdownRenderContext.Provider value={value}>
@@ -208,7 +200,7 @@ function MarkdownImage({
   ...rest
 }: MarkdownImageProps) {
   const m = useMessages()
-  const { botId, teamId, onOpenWorkspaceFile } = useContext(MarkdownRenderContext)
+  const { onOpenWorkspaceFile } = useContext(MarkdownRenderContext)
   const insideLink = node?.data?.insideLink
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const [lightboxOpen, setLightboxOpen] = useState(false)
@@ -218,7 +210,7 @@ function MarkdownImage({
   }
 
   const rawSrc = typeof src === 'string' ? src : ''
-  const resolved = resolveMarkdownImageSource(rawSrc, { botId, teamId })
+  const resolved = resolveMarkdownImageSource(rawSrc)
   const label = alt?.trim() || title?.trim() || rawSrc.split('/').pop() || rawSrc
 
   if (resolved.kind === 'error') {
@@ -237,12 +229,12 @@ function MarkdownImage({
   }
 
   const failed = resolved.kind === 'image' && failedUrl === resolved.url
-  const path = resolved.workspacePath
   // A linked image belongs to its enclosing anchor, even if it fails to load.
   if (insideLink && (resolved.kind === 'workspace-link' || failed)) {
     return <span>{label}</span>
   }
-  if ((resolved.kind === 'workspace-link' || failed) && path && onOpenWorkspaceFile) {
+  if (resolved.kind === 'workspace-link' && onOpenWorkspaceFile) {
+    const path = resolved.workspacePath
     return (
       <WorkspaceLink
         href={path}
@@ -255,19 +247,7 @@ function MarkdownImage({
     )
   }
 
-  if (resolved.kind === 'workspace-link') {
-    return (
-      <span
-        role="status"
-        className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-line bg-rail px-2 py-0.5 text-[13px] text-ink-3"
-      >
-        <ImageIcon size={13} strokeWidth={1.65} aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-    )
-  }
-
-  if (failed) {
+  if (resolved.kind === 'workspace-link' || failed) {
     return (
       <span
         role="status"
@@ -295,7 +275,7 @@ function MarkdownImage({
   )
   if (insideLink) return image
 
-  const downloadName = (resolved.workspacePath ?? rawSrc).split('/').pop()?.split(/[?#]/, 1)[0] || 'image'
+  const downloadName = rawSrc.split('/').pop()?.split(/[?#]/, 1)[0] || 'image'
 
   return (
     <>
@@ -396,51 +376,6 @@ function LinkGlobe() {
   return <Globe className="pointer-events-none absolute left-0 top-1/2 size-4 -translate-y-1/2" aria-hidden="true" />
 }
 
-// Keep the globe visible until the site's image loads. A low-contrast
-// monochrome SVG is returned as an inline mask painted in the link color.
-function ExternalLinkIcon({ href }: { readonly href: string }) {
-  const { resolved } = useTheme()
-  const { data } = useSiteIconQuery(href)
-  const src = data?.[resolved]
-  const mask = resolved === 'dark' ? data?.dark_mask : data?.light_mask
-  const [loaded, setLoaded] = useState<string>()
-  const [failed, setFailed] = useState<string>()
-
-  if (mask) {
-    return (
-      <span
-        className="pointer-events-none absolute left-0 top-1/2 size-4 -translate-y-1/2 bg-current mask-contain mask-center mask-no-repeat"
-        style={{ maskImage: `url(${mask})` }}
-        aria-hidden="true"
-      />
-    )
-  }
-
-  const usable = src && failed !== src
-  return (
-    <>
-      {(!usable || loaded !== src) && <LinkGlobe />}
-      {usable && (
-        <img
-          key={src}
-          src={src}
-          style={{ colorScheme: resolved }}
-          alt=""
-          aria-hidden="true"
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          className={cn(
-            'pointer-events-none absolute left-0 top-1/2 size-4! rounded-none! -translate-y-1/2 object-contain',
-            loaded !== src && 'invisible',
-          )}
-          onLoad={() => setLoaded(src)}
-          onError={() => setFailed(src)}
-        />
-      )}
-    </>
-  )
-}
-
 type MarkdownLinkProps = ComponentPropsWithoutRef<'a'> & {
   readonly node?: HtmlNode
 }
@@ -514,7 +449,7 @@ function MarkdownLink({
         rel="noopener noreferrer"
         className={cn('relative mx-1 inline-flex max-w-full pl-4.5 align-baseline', className)}
       >
-        <ExternalLinkIcon href={href} />
+        <LinkGlobe />
         <span className="min-w-0">{children}</span>
       </a>
     </Tooltip>
@@ -545,8 +480,6 @@ export interface MarkdownBodyProps {
   readonly content: string
   readonly isStreaming?: boolean
   readonly dense?: boolean
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenWorkspaceFile?: (path: string) => void
   readonly onOpenBrowserPreview?: (address: string) => void
   readonly className?: string
@@ -743,35 +676,25 @@ export const MarkdownBody = memo(function MarkdownBody({
   content,
   isStreaming = false,
   dense = false,
-  botId,
-  teamId,
   onOpenWorkspaceFile,
   onOpenBrowserPreview,
   className,
 }: MarkdownBodyProps) {
   const outerContext = useContext(MarkdownRenderContext)
   const hasContextOverride =
-    botId !== undefined
-    || teamId !== undefined
-    || onOpenWorkspaceFile !== undefined
+    onOpenWorkspaceFile !== undefined
     || onOpenBrowserPreview !== undefined
 
   const mergedContext = useMemo<MarkdownRenderContextValue>(
     () => ({
       allowTargets: outerContext.allowTargets,
-      botId: botId ?? outerContext.botId,
-      teamId: teamId ?? outerContext.teamId,
       onOpenWorkspaceFile: onOpenWorkspaceFile ?? outerContext.onOpenWorkspaceFile,
       onOpenBrowserPreview: onOpenBrowserPreview ?? outerContext.onOpenBrowserPreview,
     }),
     [
       outerContext.allowTargets,
-      outerContext.botId,
-      outerContext.teamId,
       outerContext.onOpenWorkspaceFile,
       outerContext.onOpenBrowserPreview,
-      botId,
-      teamId,
       onOpenWorkspaceFile,
       onOpenBrowserPreview,
     ],

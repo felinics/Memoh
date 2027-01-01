@@ -6,22 +6,19 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  RadioGroup,
-  RadioGroupItem,
 } from '@memohai/ui'
 import { FileInput, RefreshCw } from 'lucide-react'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { useMessages } from '@/infra/i18n'
 import { toastApiError } from '@/shared/feedback/toast-error'
-import { appliedCatalogRefresh, useProviderModelCatalog } from './useProviderModelCatalog'
+import { useSyncProviderMutation } from '@/data'
+import { appliedCatalogRefresh } from './useProviderModelCatalog'
 
 export interface ImportModelsDialogProps {
   readonly disabled: boolean
   readonly providerId: string
   readonly mode?: 'import' | 'refresh'
-  readonly clientType?: string
-  readonly source?: string
   readonly size?: 'xs' | 'sm' | 'md'
   readonly className?: string
 }
@@ -30,29 +27,19 @@ export function ImportModelsDialog({
   disabled,
   providerId,
   mode = 'import',
-  clientType,
-  source,
   size = 'sm',
   className,
 }: ImportModelsDialogProps) {
   const m = useMessages()
   const [open, setOpen] = useState(false)
-  const [origin, setOrigin] = useState<'catalog' | 'endpoint'>('catalog')
-  const { importProviderModels, isPending } = useProviderModelCatalog()
+  const { mutateAsync, isPending } = useSyncProviderMutation()
 
   const isRefresh = mode === 'refresh'
 
   async function handleConfirm() {
     if (disabled) return
     try {
-      const result = await importProviderModels(
-        {
-          id: providerId,
-          client_type: clientType,
-          metadata: source ? { source } : {},
-        },
-        { fromEndpoint: origin === 'endpoint' },
-      )
+      const result = await mutateAsync({ id: providerId })
       // A preview leaves the catalog unchanged and the dialog open.
       const data = appliedCatalogRefresh(result)
       if (!data) return
@@ -87,10 +74,7 @@ export function ImportModelsDialog({
           )
         }
         disabled={disabled}
-        onClick={() => {
-          setOrigin('catalog')
-          setOpen(true)
-        }}
+        onClick={() => setOpen(true)}
       >
         {isRefresh ? m.models_refreshModels() : m.models_importModels()}
       </Button>
@@ -105,23 +89,6 @@ export function ImportModelsDialog({
 
           <DialogBody>
             <div className="flex flex-col gap-3">
-              {source && (
-                <RadioGroup<'catalog' | 'endpoint'>
-                  value={origin}
-                  onValueChange={setOrigin}
-                >
-                  <RadioGroupItem
-                    value="catalog"
-                    card
-                    label={m.models_importFromCatalog()}
-                  />
-                  <RadioGroupItem
-                    value="endpoint"
-                    card
-                    label={m.models_importFromEndpoint()}
-                  />
-                </RadioGroup>
-              )}
               {isRefresh && <p className="text-[12.5px] leading-relaxed text-ink-3">{m.models_refreshConfirmHint()}</p>}
             </div>
           </DialogBody>

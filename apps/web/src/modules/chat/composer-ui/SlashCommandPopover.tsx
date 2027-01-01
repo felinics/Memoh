@@ -1,7 +1,6 @@
 import { Sparkles, Terminal, Zap } from 'lucide-react'
 import { ScrollArea, cn, touchFeedback } from '@memohai/ui'
-import type { SessionCommand } from '@/data'
-import { commandDescription } from '../composer/runtime-commands'
+import { commandDescription, type SessionCommand } from '../composer/runtime-commands'
 import { useMessages, type Messages } from '@/infra/i18n'
 
 export type SlashCommandGroup = 'quick' | 'agent' | 'skill'

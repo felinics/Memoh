@@ -66,7 +66,7 @@ it('reads the archived directory with the captured tenant, explicit titles and d
       ], nextPageToken: 'next',
     }),
   )
-  const result = await fetchSessions('default', { includeArchived: true, cursor: 'previous' }, undefined, 'team')
+  const result = await fetchSessions({ includeArchived: true, cursor: 'previous' }, undefined, 'team')
   expect(list).toHaveBeenCalledWith(expect.objectContaining({ includeArchived: true, pageToken: 'previous' }),
     expect.objectContaining({ headers: { 'X-Memoh-Tenant-ID': 'team' } }))
   expect(result.next_cursor).toBe('next')

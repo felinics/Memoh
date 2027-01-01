@@ -52,13 +52,8 @@ export interface SettingsAction {
   run: () => void
 }
 
-export interface FormNote {
-  type: 'info'
-  label: string
-}
-
 export type FormInput = TextField | ChoiceField
-export type FormControl = FormInput | ToggleField | FormNote
+export type FormControl = FormInput | ToggleField
 type ControlProps<T> = Omit<T, 'id' | 'type' | 'label' | 'onChange' | 'value' | 'checked' | 'options'>
 type Optional<T> = T | false | null | undefined
 
@@ -75,9 +70,6 @@ export const form = {
   },
   row(columns: Columns, ...controls: Optional<FormControl>[]): FormRow {
     return { columns, controls: controls.filter(present) }
-  },
-  info(label: string): FormNote {
-    return { type: 'info', label }
   },
   field(
     id: string, label: string, value: string, onChange: TextField['onChange'], extra?: ControlProps<TextField>,

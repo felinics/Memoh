@@ -1,12 +1,8 @@
 import {
   Button,
-  ConfirmPopover,
-  DeviceCodePanel,
   HoverCard,
   HoverCardContent,
   HoverCardTrigger,
-  SettingsRow,
-  SettingsSection,
   Spinner,
   cn,
   useIsMobileViewport,
@@ -15,26 +11,15 @@ import {
   AlertCircle,
   AlertTriangle,
   Check,
-  KeyRound,
   RefreshCw,
 } from 'lucide-react'
-import { toast } from 'sonner'
-import { getBrowserHost } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { ErrorCorrelation } from '@/shared/errors'
 import { ProviderConfiguration, ProviderField } from './ProviderEditor'
 import type { ProviderFormState } from './useModelProviderEditor'
 
 export function ProviderFormSection({ state }: { state: ProviderFormState }) {
-  return (
-    <>
-      {state.configuration && <ConfigurationEditor config={state.configuration} />}
-      {state.authorization && <Authorization auth={state.authorization} />}
-    </>
-  )
-}
-
-function ConfigurationEditor({ config }: { config: NonNullable<ProviderFormState['configuration']> }) {
+  const config = state.configuration
   const m = useMessages()
   const isMobile = useIsMobileViewport()
   const { test, testState, testStatus } = config
@@ -123,76 +108,5 @@ function ConfigurationEditor({ config }: { config: NonNullable<ProviderFormState
     >
       {config.fields.map(item => <ProviderField key={item.id} prefix="model-provider" item={item} />)}
     </ProviderConfiguration>
-  )
-}
-
-function Authorization({ auth }: { auth: NonNullable<ProviderFormState['authorization']> }) {
-  const m = useMessages()
-  return (
-    <SettingsSection title={auth.title}>
-      {auth.step === 'loading' ? (
-        <div className="flex min-h-[60px] items-center justify-center py-3">
-          <Spinner size="md" className="text-ink-3" />
-        </div>
-      ) : (
-        <SettingsRow
-          stack="sm"
-          className="max-md:flex-col max-md:items-stretch max-md:gap-2.5"
-          label={auth.accountLabel}
-          description={auth.description}
-        >
-          {auth.step === 'connected' ? (
-            <ConfirmPopover
-              title={auth.action.confirmTitle}
-              confirmLabel={auth.action.label}
-              cancelLabel={m.common_cancel()}
-              destructive
-              loading={auth.action.disabled}
-              onConfirm={auth.action.run}
-              trigger={
-                <Button variant="ghost" size="sm" className="max-md:h-10 max-md:w-full" disabled={auth.action.disabled}>
-                  {auth.action.label}
-                </Button>
-              }
-            />
-          ) : auth.action && (
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="max-md:h-10 max-md:w-full"
-              loading={auth.action.disabled}
-              leadingIcon={auth.step === 'connect' && !auth.device && !auth.action.disabled ? (
-                <KeyRound size={14} strokeWidth={1.75} aria-hidden="true" />
-              ) : undefined}
-              onClick={auth.action.run}
-            >
-              {auth.action.label}
-            </Button>
-          )}
-        </SettingsRow>
-      )}
-      {auth.device && (
-        <div className="border-t border-line px-4 py-5">
-          <DeviceCodePanel
-            code={auth.device.user_code ?? ''}
-            verificationUri={auth.device.verification_uri ?? ''}
-            expiresAt={auth.device.expires_at ?? ''}
-            hint={auth.hint}
-            retryLoading={auth.renew.disabled}
-            copyAndOpenLabel={m.deviceCode_copyAndOpen()}
-            retryLabel={auth.renew.label}
-            expiredLabel={m.deviceCode_codeExpired()}
-            formatExpiresIn={(time) => m.deviceCode_expiresIn({ time })}
-            onRetry={auth.renew.run}
-            onOpenUrl={(url) => void getBrowserHost().openExternal(url)}
-            onCopyResult={(copied) => {
-              if (!copied) toast.error(m.deviceCode_copyFailed())
-            }}
-            className="border-0 bg-transparent p-0"
-          />
-        </div>
-      )}
-    </SettingsSection>
   )
 }

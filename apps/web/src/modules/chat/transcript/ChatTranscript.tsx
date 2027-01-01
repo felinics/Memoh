@@ -43,14 +43,12 @@ function estimateRow(messages: readonly ChatMessage[], index: number, scopeKey: 
 
 function collectTranscriptGalleryItems(
   messages: readonly ChatMessage[],
-  botId: string,
-  teamId: string,
   fallbackName: string,
 ): LightboxMediaItem[] {
   const items: LightboxMediaItem[] = []
   const seenSrc = new Set<string>()
   const appendAttachment = (attachment: FileCardAttachment) => {
-    const item = resolveFileCardImageItem({ attachment, botId, teamId, fallbackName })
+    const item = resolveFileCardImageItem({ attachment, fallbackName })
     if (!item || seenSrc.has(item.src)) return
     seenSrc.add(item.src)
     items.push(item)
@@ -308,7 +306,7 @@ function ChatTranscriptScopedBody({
     playPendingSendFlight(target)
   }, [scopeKey, messages, totalSize, sendFlight, virtualItems, dockHeight])
 
-  const getGalleryItems = () => collectTranscriptGalleryItems(messages, botId, teamId, m.chat_unknownMessage())
+  const getGalleryItems = () => collectTranscriptGalleryItems(messages, m.chat_unknownMessage())
   return (
     <MediaGalleryProvider getItems={getGalleryItems}>
       <ScrollArea
@@ -367,7 +365,6 @@ function ChatTranscriptScopedBody({
                           <UserMessageItem
                             message={msg}
                             historyActions={actions}
-                            botId={botId}
                             teamId={teamId}
                             afterReply={messages[index - 1]?.role === 'assistant'}
                           />
@@ -376,7 +373,6 @@ function ChatTranscriptScopedBody({
                             message={msg}
                             historyActions={actions}
                             botId={botId}
-                            teamId={teamId}
                             isLatest={index === latestAssistantIndex}
                             isSessionStreaming={isSessionStreaming}
                           />

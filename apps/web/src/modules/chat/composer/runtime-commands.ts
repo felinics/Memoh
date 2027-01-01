@@ -1,6 +1,14 @@
 import { BOT_AGENT_RUNTIME_CLAUDE_CODE, BOT_AGENT_RUNTIME_CODEX } from '@memohai/core/chat-engine'
-import type { SessionCommand } from '@/data'
 import type { Messages } from '@/infra/i18n'
+
+export interface SessionCommand {
+  readonly name?: string
+  readonly kind?: 'turn' | 'read' | 'operation'
+  readonly skill?: boolean
+  readonly i18n_key?: string
+  readonly description?: string
+  readonly input_hint?: string
+}
 
 // Native descriptions override the translated host defaults.
 export function commandDescription(command: SessionCommand, m: Messages) {

@@ -9,12 +9,9 @@ export const QUERY_KEY_HEADS = {
   bots: 'bots',
   sessions: 'sessions',
   messages: 'messages',
-  siteIcon: 'site-icon',
   container: 'container',
   agents: 'agents',
   providers: 'providers',
-  providerTemplates: 'provider-templates',
-  models: 'models',
   memory: 'memory',
   remoteRuntimes: 'remote-runtimes',
   computerAccessGrants: 'computer-access-grants',
@@ -39,12 +36,6 @@ export const QUERY_KEY_HEADS = {
   searchProvidersMeta: 'search-providers-meta',
   fetchProviders: 'fetch-providers',
   fetchProvidersMeta: 'fetch-providers-meta',
-  speechProviders: 'speech-providers',
-  speechProvidersMeta: 'speech-providers-meta',
-  transcriptionProviders: 'transcription-providers',
-  transcriptionProvidersMeta: 'transcription-providers-meta',
-  videoProviders: 'video-providers',
-  videoProvidersMeta: 'video-providers-meta',
 } as const
 
 export const CURRENT_USER_QUERY_KEY = [QUERY_KEY_HEADS.auth, 'me'] as const
@@ -55,10 +46,8 @@ export const EXCLUDED_QUERY_KEY_HEADS: ReadonlySet<string> = new Set<string>([
   // A persisted completion flag or identity may belong to a different login.
   QUERY_KEY_HEADS.auth,
   QUERY_KEY_HEADS.messages,
-  QUERY_KEY_HEADS.siteIcon,
   QUERY_KEY_HEADS.supermarket,
   QUERY_KEY_HEADS.apps,
-  QUERY_KEY_HEADS.models,
   QUERY_KEY_HEADS.container,
   QUERY_KEY_HEADS.workspaceDependencies,
   QUERY_KEY_HEADS.capabilities,
@@ -66,7 +55,6 @@ export const EXCLUDED_QUERY_KEY_HEADS: ReadonlySet<string> = new Set<string>([
   QUERY_KEY_HEADS.support,
   QUERY_KEY_HEADS.agents,
   QUERY_KEY_HEADS.providers,
-  QUERY_KEY_HEADS.providerTemplates,
   QUERY_KEY_HEADS.memory,
   QUERY_KEY_HEADS.remoteRuntimes,
   QUERY_KEY_HEADS.computerAccessGrants,
@@ -87,12 +75,6 @@ export const EXCLUDED_QUERY_KEY_HEADS: ReadonlySet<string> = new Set<string>([
   QUERY_KEY_HEADS.searchProvidersMeta,
   QUERY_KEY_HEADS.fetchProviders,
   QUERY_KEY_HEADS.fetchProvidersMeta,
-  QUERY_KEY_HEADS.speechProviders,
-  QUERY_KEY_HEADS.speechProvidersMeta,
-  QUERY_KEY_HEADS.transcriptionProviders,
-  QUERY_KEY_HEADS.transcriptionProvidersMeta,
-  QUERY_KEY_HEADS.videoProviders,
-  QUERY_KEY_HEADS.videoProvidersMeta,
 ])
 
 const EXCLUDED_QUERY_KEY_SCOPES: ReadonlySet<string> = new Set<string>([
@@ -106,9 +88,6 @@ const EXCLUDED_QUERY_KEY_SCOPES: ReadonlySet<string> = new Set<string>([
   `${QUERY_KEY_HEADS.bots}:workspace-targets`,
   `${QUERY_KEY_HEADS.bots}:container-fs-text`,
   `${QUERY_KEY_HEADS.bots}:user-access`,
-  // Both are metered records available only to managers of this bot.
-  `${QUERY_KEY_HEADS.bots}:token-usage`,
-  `${QUERY_KEY_HEADS.bots}:token-usage-records`,
   `${QUERY_KEY_HEADS.container}:fs-read`,
   `${QUERY_KEY_HEADS.sessions}:status`,
   `${QUERY_KEY_HEADS.teams}:members`,

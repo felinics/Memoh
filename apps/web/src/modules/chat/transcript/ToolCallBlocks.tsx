@@ -215,16 +215,12 @@ function hasRenderableDetail(detail: NormalizedToolDetail): boolean {
 
 interface ToolDetailBodyProps {
   readonly detail: NormalizedToolDetail
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenFile?: (path: string) => void
   readonly onOpenSubSession?: (sessionId: string) => void
 }
 
 function ToolDetailBody({
   detail,
-  botId,
-  teamId,
   onOpenFile,
   onOpenSubSession,
 }: ToolDetailBodyProps) {
@@ -489,8 +485,6 @@ function ToolDetailBody({
             url={item.src}
             path={item.path}
             mimeType={item.mimeType}
-            botId={botId}
-            teamId={teamId}
             onOpenFile={onOpenFile}
           />
         ))}
@@ -610,8 +604,6 @@ interface ApprovalToolSummary {
   readonly target?: string
   readonly monoTarget: boolean
   readonly detail?: NormalizedToolDetail
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenFile?: (path: string) => void
   readonly onOpenSubSession?: (sessionId: string) => void
 }
@@ -674,8 +666,6 @@ function InlineApprovalBar({
               <div className="pt-0.5">
                 <ToolDetailBody
                   detail={toolSummary.detail}
-                  botId={toolSummary.botId}
-                  teamId={toolSummary.teamId}
                   onOpenFile={toolSummary.onOpenFile}
                   onOpenSubSession={toolSummary.onOpenSubSession}
                 />
@@ -933,8 +923,6 @@ export interface ToolCallInlineProps {
   readonly block: ToolCallBlock
   readonly messageId?: string
   readonly inGroup?: boolean
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenFile?: (path: string) => void
   readonly onOpenSubSession?: (sessionId: string) => void
   readonly onRespondApproval?: (
@@ -954,8 +942,6 @@ export function ToolCallInline({
   block,
   messageId = '',
   inGroup = false,
-  botId,
-  teamId,
   onOpenFile,
   onOpenSubSession,
   onRespondApproval,
@@ -1044,8 +1030,6 @@ export function ToolCallInline({
             <div className="mt-1 mb-1">
               <ToolDetailBody
                 detail={detail}
-                botId={botId}
-                teamId={teamId}
                 onOpenFile={onOpenFile}
                 onOpenSubSession={onOpenSubSession}
               />
@@ -1054,8 +1038,6 @@ export function ToolCallInline({
             <ToolCapsule density="detail" className="mt-1.5">
               <ToolDetailBody
                 detail={detail}
-                botId={botId}
-                teamId={teamId}
                 onOpenFile={onOpenFile}
                 onOpenSubSession={onOpenSubSession}
               />
@@ -1078,8 +1060,6 @@ export interface ToolCallGroupProps {
   readonly blocks: readonly ProcessBlock[]
   readonly messageId?: string
   readonly active?: boolean
-  readonly botId?: string
-  readonly teamId?: string
   readonly onOpenFile?: (path: string) => void
   readonly onOpenSubSession?: (sessionId: string) => void
   readonly onRespondApproval?: (
@@ -1109,8 +1089,6 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   blocks,
   messageId = '',
   active = false,
-  botId,
-  teamId,
   onOpenFile,
   onOpenSubSession,
   onRespondApproval,
@@ -1150,8 +1128,6 @@ export const ToolCallGroup = memo(function ToolCallGroup({
       <ToolCallInline
         block={single}
         messageId={messageId}
-        botId={botId}
-        teamId={teamId}
         onOpenFile={onOpenFile}
         onOpenSubSession={onOpenSubSession}
         onRespondApproval={onRespondApproval}
@@ -1281,8 +1257,6 @@ export const ToolCallGroup = memo(function ToolCallGroup({
                   block={block}
                   messageId={messageId}
                   inGroup
-                  botId={botId}
-                  teamId={teamId}
                   onOpenFile={onOpenFile}
                   onOpenSubSession={onOpenSubSession}
                   onRespondApproval={onRespondApproval}
@@ -1317,8 +1291,6 @@ export const ToolCallGroup = memo(function ToolCallGroup({
                   target: blockMeta.target,
                   monoTarget: MONO_KINDS.has(blockDetail.toolKind),
                   detail: hasRenderableDetail(blockDetail) ? blockDetail : undefined,
-                  botId,
-                  teamId,
                   onOpenFile,
                   onOpenSubSession,
                 }}

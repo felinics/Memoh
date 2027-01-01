@@ -29,7 +29,6 @@
     "@memoh/api-sdk": "file:../../../oss/packages/api-sdk",
     "@memohai/core": "workspace:*",
     "@memohai/icon": "workspace:*",
-    "@memohai/sdk": "workspace:*",
     "@memohai/ui": "workspace:*",
     "@streamdown/cjk": "^1.0.5",
     "@streamdown/code": "^2.0.1",

@@ -6,24 +6,19 @@ import {
 } from '@memohai/ui'
 import { toast } from 'sonner'
 import {
-  isManagedModelCatalogClientType,
   isMonochromeLogo,
   providerLogo,
-  providerSource,
   useDeleteModelMutation,
-  useModelsDevCatalog,
   useModelsQuery,
   useProviderModelsQuery,
-  useSyncProviderMutation,
 } from '@/data'
 import { useMessages } from '@/infra/i18n'
 import { ErrorCorrelation } from '@/shared/errors'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
-import type { ModelRecord, ProviderRecord } from './gallery-sections'
+import type { ProviderRecord } from './gallery-sections'
 import { form } from '@/shared/settings/form'
 import { ModelListSection, type ModelListSectionProps } from './ModelListSection'
 import { ProviderFormSection } from './ProviderFormSection'
-import { appliedCatalogRefresh } from './useProviderModelCatalog'
 import { useModelProviderEditor } from './useModelProviderEditor'
 import { ProviderHeading, type ProviderHeader } from './ProviderEditor'
 
@@ -40,37 +35,17 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
   const editor = useModelProviderEditor(props)
   const m = useMessages()
   const deleteModelMutation = useDeleteModelMutation()
-  const syncProviderMutation = useSyncProviderMutation()
 
   const providerId = provider.id
-  const isManaged = provider.managed === true
-  const canSyncManaged = isManaged && provider.enable !== false
-  const source = providerSource(provider)
-  const isSourcePreview = !providerId
 
   const providerModelsQuery = useProviderModelsQuery(providerId ?? '', {
     enabled: Boolean(providerId),
   })
   // New HTTP providers always start with a layered catalog.
-  const layeredCatalog = isSourcePreview || provider.layeredCatalog === true || providerModelsQuery.data?.layered === true
+  const layeredCatalog = !providerId || provider.layeredCatalog === true || providerModelsQuery.data?.layered === true
   const allModelsQuery = useModelsQuery({
     enabled: Boolean(providerId),
   })
-  const catalogQuery = useModelsDevCatalog(source, provider.client_type ?? '', {
-    enabled: false,
-  })
-
-  async function syncManagedModels() {
-    if (!canSyncManaged || !providerId) return
-    try {
-      const summary = appliedCatalogRefresh(await syncProviderMutation.mutateAsync({ id: providerId }))
-      if (summary) {
-        toast.success(m.models_syncSuccess({ synced: String(summary.synced), deleted: String(summary.deleted) }))
-      }
-    } catch (error) {
-      toastApiError(error, m.models_syncFailed(), { prefixFallback: true })
-    }
-  }
 
   async function handleDeleteModel(modelId: string) {
     if (!modelId || layeredCatalog) return
@@ -82,28 +57,18 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     }
   }
 
-  const previewModels: ModelRecord[] = (catalogQuery.data?.models ?? []).map((item) => ({
-    model_id: item.model_id,
-    name: item.name,
-    type: item.type,
-    enable: false,
-    config: item.config,
-  }))
-
   const cachedProviderModels =
     providerId && Array.isArray(allModelsQuery.data)
       ? allModelsQuery.data.filter((item) => item.provider_id === providerId)
       : undefined
   const providerModels = providerModelsQuery.data?.models ?? cachedProviderModels ?? []
   const providerModelsLoading =
-    !isSourcePreview
-    && Boolean(providerId)
+    Boolean(providerId)
     && providerModelsQuery.data === undefined
     && !(cachedProviderModels && cachedProviderModels.length > 0)
     && (providerModelsQuery.isLoading || (allModelsQuery.data === undefined && allModelsQuery.isLoading))
   const providerModelsFailed =
-    !isSourcePreview
-    && Boolean(providerId)
+    Boolean(providerId)
     && !providerModelsLoading
     && providerModelsQuery.data === undefined
     && !(cachedProviderModels && cachedProviderModels.length > 0)
@@ -112,23 +77,19 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     ? formatLocalizedApiError(providerModelsQuery.error, m.models_loadFailed(), { m }).message
     : ''
 
-  const displayedModels = isSourcePreview ? previewModels : providerModels
   const modelProps: ModelListSectionProps = {
-    providerId, layeredCatalog, models: displayedModels, deleteModelLoading: deleteModelMutation.isPending,
+    providerId, layeredCatalog, models: providerId ? providerModels : [],
+    deleteModelLoading: deleteModelMutation.isPending,
     remoteDisabled: provider.enable === false || editor.editLoading,
-    managed: isManaged, catalogManaged: isManagedModelCatalogClientType(provider.client_type),
-    clientType: provider.client_type, syncModelsLoading: syncProviderMutation.isPending,
-    preview: isSourcePreview,
-    previewLoading: isSourcePreview && catalogQuery.isLoading,
-    previewError: isSourcePreview && !catalogQuery.isLoading && Boolean(catalogQuery.error),
-    onDelete: handleDeleteModel, onSync: () => syncManagedModels(),
+    clientType: provider.client_type,
+    onDelete: handleDeleteModel,
   }
 
   const header: ProviderHeader = {
     name: provider.name ?? '',
     enable: form.toggle('enable', m.provider_enable(), provider.enable !== false, editor.onToggle,
       { disabled: editor.editLoading }),
-    remove: providerId && !isManaged ? {
+    remove: providerId ? {
       label: m.common_delete(),
       confirmTitle: m.provider_deleteConfirm(),
       run: editor.onDelete,
@@ -141,7 +102,7 @@ export function ModelsDetailView(props: ModelsDetailViewProps) {
     <div className="space-y-5">
       <ProviderHeading header={header} icon={logo} monochrome={isMonochromeLogo(logo)} />
 
-      {!isManaged && <ProviderFormSection state={editor.state} />}
+      <ProviderFormSection state={editor.state} />
 
       <ModelListSection
         fallback={providerModelsLoading ? (

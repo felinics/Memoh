@@ -94,7 +94,7 @@ export function SessionCapsuleHeader({
   const inDirectory = Boolean(sessionId && sessions.items.some((entry) => entry.id === sessionId))
   const archivedLookup = useQuery({
     queryKey: ['v2', teamId, 'capsuleSessionLookup', sessionId] as const,
-    queryFn: ({ signal }) => fetchSessions('default', { cursor: '', limit: 100, includeArchived: true }, signal, teamId ?? ''),
+    queryFn: ({ signal }) => fetchSessions({ cursor: '', limit: 100, includeArchived: true }, signal, teamId ?? ''),
     enabled: Boolean(sessionId && teamId && !inDirectory),
     staleTime: 0,
     gcTime: 0,

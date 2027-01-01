@@ -21,7 +21,7 @@ it('serializes imported and manual model capabilities and nested effort defaults
       for (const enabled of [false, true]) for (const off of ['accepted', 'rejected']) {
         for (const defaultEffort of ['', 'high', 'none']) {
           const config = buildModelConfig({
-            type: 'chat', contextWindow: 32768, maxOutputTokens: 4096,
+            contextWindow: 32768, maxOutputTokens: 4096,
             capabilities: { ...defaultCapabilityForm(), toolCall, input: image ? ['text', 'image'] : ['text'] },
             reasoning: { ...defaultReasoningForm(), enabled, off, defaultEffort },
           })

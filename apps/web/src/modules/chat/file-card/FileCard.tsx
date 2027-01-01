@@ -2,7 +2,6 @@ import { basenameOfPath, formatFileSize } from '@memohai/core/sidebar'
 import { Download } from 'lucide-react'
 import { useState } from 'react'
 import { FileSheetIcon, cn } from '@memohai/ui'
-import { botMediaUrl } from '@/data'
 import { getLocationOrigin } from '@/infra/browser-host'
 import { useMessages } from '@/infra/i18n'
 import { InlineImage } from '@/shared/InlineImage'
@@ -27,8 +26,6 @@ export interface FileCardAttachment {
   readonly path?: string
   readonly url?: string
   readonly base64?: string
-  readonly content_hash?: string
-  readonly bot_id?: string
   readonly mime?: string
   readonly size?: number
   readonly type?: string
@@ -40,11 +37,8 @@ export interface FileCardProps {
   readonly path?: string
   readonly mimeType?: string
   readonly size?: number | string | null
-  readonly botId?: string
-  readonly contentHash?: string
   readonly url?: string
   readonly base64?: string
-  readonly teamId?: string
   readonly onOpenFile?: (path: string) => void
   readonly className?: string
 }
@@ -63,20 +57,11 @@ function isImageAttachment(name: string, mimeType?: string, type?: string): bool
 
 function resolveMediaHref(params: {
   url?: string
-  botId?: string
-  contentHash?: string
   base64?: string
   mimeType?: string
-  teamId?: string
 }): string | null {
   const directUrl = params.url?.trim()
   if (directUrl) return directUrl
-
-  const bid = params.botId?.trim()
-  const hash = params.contentHash?.trim()
-  if (bid && hash) {
-    return botMediaUrl(bid, hash, params.teamId)
-  }
 
   const rawBase64 = params.base64?.trim()
   if (rawBase64) {
@@ -108,11 +93,8 @@ export function resolveFileCardImageItem(params: {
   readonly name?: string
   readonly path?: string
   readonly mimeType?: string
-  readonly botId?: string
-  readonly contentHash?: string
   readonly url?: string
   readonly base64?: string
-  readonly teamId?: string
   readonly fallbackName?: string
 }): LightboxMediaItem | null {
   const resolvedPath = (params.path ?? params.attachment?.path ?? '').trim()
@@ -122,17 +104,12 @@ export function resolveFileCardImageItem(params: {
     ?? (resolvedPath ? basenameOfPath(resolvedPath) : '')
   ).trim() || (params.fallbackName ?? '')
   const resolvedMime = (params.mimeType ?? params.attachment?.mime ?? '').trim() || undefined
-  const resolvedBotId = (params.botId ?? params.attachment?.bot_id ?? '').trim() || undefined
-  const resolvedHash = (params.contentHash ?? params.attachment?.content_hash ?? '').trim() || undefined
   const resolvedType = params.attachment?.type?.trim() || undefined
 
   const mediaUrl = resolveMediaHref({
     url: params.url ?? params.attachment?.url,
-    botId: resolvedBotId,
-    contentHash: resolvedHash,
     base64: params.base64 ?? params.attachment?.base64,
     mimeType: resolvedMime,
-    teamId: params.teamId,
   })
 
   if (!mediaUrl || !isImageAttachment(resolvedName, resolvedMime, resolvedType)) {
@@ -153,11 +130,8 @@ export function FileCard({
   path,
   mimeType,
   size,
-  botId,
-  contentHash,
   url,
   base64,
-  teamId,
   onOpenFile,
   className,
 }: FileCardProps) {
@@ -174,17 +148,12 @@ export function FileCard({
   ).trim() || m.chat_unknownMessage()
   const resolvedMime = (mimeType ?? attachment?.mime ?? '').trim() || undefined
   const resolvedSize = formatFileSize(size !== undefined ? size : attachment?.size)
-  const resolvedBotId = (botId ?? attachment?.bot_id ?? '').trim() || undefined
-  const resolvedHash = (contentHash ?? attachment?.content_hash ?? '').trim() || undefined
   const resolvedType = attachment?.type?.trim() || undefined
 
   const mediaUrl = resolveMediaHref({
     url: url ?? attachment?.url,
-    botId: resolvedBotId,
-    contentHash: resolvedHash,
     base64: base64 ?? attachment?.base64,
     mimeType: resolvedMime,
-    teamId,
   })
 
   const showImagePreview = Boolean(

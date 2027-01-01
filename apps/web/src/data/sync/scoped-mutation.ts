@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient, type MutationFunctionContext, type QueryClient } from '@tanstack/react-query'
 import { getAuthRequestVersion } from './auth-session'
 import { CURRENT_USER_QUERY_KEY } from './query-keys'
-import { dataPlaneTeamHeaders, getCurrentTeamId } from '../transport/client'
+import { getCurrentTeamId } from '../transport/client'
 import { PlatformApiError, shouldPreserveIdempotencyKeyOnError } from '../transport/errors'
 
 export interface ScopedMutationMeta {
@@ -14,7 +14,6 @@ export interface ScopedMutationContext {
   capturedTeamId: string
   idempotencyKey?: string
   expectedRevision?: string
-  dataPlaneHeaders: Record<string, string> | undefined
   controlPlaneHeaders: Record<string, string>
   isCurrentTeam: () => boolean
 }
@@ -75,7 +74,6 @@ export function createScopedMutation<TData, TVariables = void>(
           capturedTeamId,
           idempotencyKey: meta.idempotencyKey,
           expectedRevision: meta.expectedRevision,
-          dataPlaneHeaders: dataPlaneTeamHeaders(capturedTeamId),
           controlPlaneHeaders,
           isCurrentTeam: () => sameAccount() && getCurrentTeamId() === capturedTeamId,
         }

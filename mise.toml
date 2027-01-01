@@ -222,7 +222,6 @@ run = [
   "pnpm install --frozen-lockfile",
   # Recursive pnpm runs use --if-present and skip missing scripts, so each package is named here.
   "pnpm --dir packages/icons run typecheck",
-  "pnpm --dir packages/sdk run typecheck",
   "pnpm --dir packages/api-sdk run typecheck",
   "pnpm --dir packages/core run typecheck",
   "pnpm --dir packages/ui run typecheck",

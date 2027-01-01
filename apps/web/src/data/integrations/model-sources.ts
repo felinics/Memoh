@@ -1,26 +1,14 @@
 // Providers Memoh offers in the provider gallery, maintained by hand. Each entry
-// has a stable id, how it is shown, and the client type and base URL a provider
-// created from it uses. An entry with a source names the models.dev provider
-// whose model list feeds the preview and the import. The logo always comes from
-// models.dev, so every provider is drawn in the same style.
+// has a stable id, a display name, a client type and a base URL.
 //
 // Add a provider only after checking that its endpoint speaks the client type
 // listed here. Providers that mix protocols, need a base URL with variables, or
-// did not answer like an API when checked are left out until someone verifies
-// them. The integrations Memoh implements itself (Codex, GitHub Copilot,
-// OpenCode Go) and self-hosted gateways come from the former provider templates.
-// A local server (Ollama, LM Studio) has no source even where models.dev lists
-// one: it serves the models the user loaded, which only its endpoint knows.
-// Azure OpenAI has none either: it is called by deployment name, which no
-// catalog of model ids can supply.
+// did not answer like an API when checked are left out until verified.
 export type ModelSourceClientType =
   | 'openai-completions'
   | 'openai-responses'
   | 'anthropic-messages'
   | 'google-generative-ai'
-  | 'openai-codex'
-  | 'github-copilot'
-  | 'opencode-go'
 
 export interface ModelSource {
   // Stable entry id; equals source for an entry taken from models.dev.
@@ -29,7 +17,6 @@ export interface ModelSource {
   source?: string
   name: string
   client_type: ModelSourceClientType
-  // Empty for a client type that has a fixed endpoint.
   base_url: string
   // The models.dev provider whose logo to show, when it is not source (or id
   // for an entry without one). models.dev answers an id it has no logo for
@@ -38,9 +25,6 @@ export interface ModelSource {
   // The models.dev logo carries its own colors; others are drawn in one color
   // and take the text color.
   colored_logo?: boolean
-  // A subscription the user signs into and already pays for. The gallery lists
-  // these first, and a provider made with its client type counts as it.
-  subscription?: boolean
 }
 
 export const MODEL_SOURCES: readonly ModelSource[] = [
@@ -80,7 +64,6 @@ export const MODEL_SOURCES: readonly ModelSource[] = [
   { id: 'claudinio', source: 'claudinio', name: 'Claudinio', client_type: 'openai-completions', base_url: 'https://api.claudin.io/v1' },
   { id: 'cline-pass', source: 'cline-pass', name: 'ClinePass', client_type: 'openai-completions', base_url: 'https://api.cline.bot/api/v1' },
   { id: 'cloudflare', source: 'cloudflare-workers-ai', name: 'Cloudflare Workers AI', client_type: 'openai-completions', base_url: 'https://api.cloudflare.com/client/v4/accounts/<account_id>/ai/v1' },
-  { id: 'codex', name: 'OpenAI Codex', client_type: 'openai-codex', base_url: 'https://chatgpt.com/backend-api', logo: 'openai', subscription: true },
   { id: 'coralbricks', source: 'coralbricks', name: 'CoralBricks', client_type: 'openai-completions', base_url: 'https://inference.coralbricks.ai/v1' },
   { id: 'cortecs', source: 'cortecs', name: 'Cortecs', client_type: 'openai-completions', base_url: 'https://api.cortecs.ai/v1' },
   { id: 'crossmodel', source: 'crossmodel', name: 'CrossModel', client_type: 'openai-completions', base_url: 'https://api.crossmodel.ai/v1' },
@@ -101,7 +84,6 @@ export const MODEL_SOURCES: readonly ModelSource[] = [
   { id: 'fireworks-ai', source: 'fireworks-ai', name: 'Fireworks AI', client_type: 'openai-completions', base_url: 'https://api.fireworks.ai/inference/v1' },
   { id: 'friendli', source: 'friendli', name: 'Friendli', client_type: 'openai-completions', base_url: 'https://api.friendli.ai/serverless/v1' },
   { id: 'frogbot', source: 'frogbot', name: 'FrogBot', client_type: 'openai-completions', base_url: 'https://app.frogbot.ai/api/v1', colored_logo: true },
-  { id: 'github-copilot', name: 'GitHub Copilot', client_type: 'github-copilot', base_url: '', logo: 'github-copilot', subscription: true },
   { id: 'gitlab', source: 'gitlab', name: 'GitLab Duo', client_type: 'openai-completions', base_url: 'https://gitlab.com/api/v4' },
   { id: 'google', source: 'google', name: 'Google', client_type: 'google-generative-ai', base_url: 'https://generativelanguage.googleapis.com/v1beta' },
   { id: 'groq', source: 'groq', name: 'Groq', client_type: 'openai-completions', base_url: 'https://api.groq.com/openai/v1' },
@@ -162,7 +144,6 @@ export const MODEL_SOURCES: readonly ModelSource[] = [
   { id: 'ollama', name: 'Ollama', client_type: 'openai-completions', base_url: 'http://127.0.0.1:11434/v1', logo: 'ollama-cloud' },
   { id: 'ollama-cloud', source: 'ollama-cloud', name: 'Ollama Cloud', client_type: 'openai-completions', base_url: 'https://ollama.com/v1' },
   { id: 'openai', source: 'openai', name: 'OpenAI', client_type: 'openai-responses', base_url: 'https://api.openai.com/v1' },
-  { id: 'opencode-go', source: 'opencode-go', name: 'OpenCode Go', client_type: 'opencode-go', base_url: 'https://opencode.ai/zen/go/v1', subscription: true },
   { id: 'openreason', source: 'openreason', name: 'OpenReason', client_type: 'openai-completions', base_url: 'https://api.openreason.app/v1' },
   { id: 'openrouter', source: 'openrouter', name: 'OpenRouter', client_type: 'openai-completions', base_url: 'https://openrouter.ai/api/v1' },
   { id: 'opper', source: 'opper', name: 'Opper', client_type: 'openai-completions', base_url: 'https://api.opper.ai/v3/compat' },
@@ -241,37 +222,8 @@ export function findModelSource(id: string | null | undefined): ModelSource | un
 }
 
 // The entry whose models.dev provider is source.
-export function findModelSourceBySource(source: string | null | undefined): ModelSource | undefined {
+function findModelSourceBySource(source: string | null | undefined): ModelSource | undefined {
   return source ? bySource.get(source) : undefined
-}
-
-// Splits gallery entries into subscriptions and every other provider, each in
-// the order given.
-export function groupModelSources(items: readonly ModelSource[]) {
-  const subscriptions: ModelSource[] = []
-  const others: ModelSource[] = []
-  for (const item of items) {
-    (item.subscription ? subscriptions : others).push(item)
-  }
-  return { subscriptions, others }
-}
-
-// Each subscription's client type belongs to it alone (a test holds this).
-const subscriptionByClientType = new Map(MODEL_SOURCES.filter(item => item.subscription).map(item => [item.client_type as string, item]))
-
-// The subscription a provider made with a subscription's client type is, when
-// it also points at that subscription: no base URL (the integration's fixed
-// endpoint) or the entry's own. One aimed at a proxy or another gateway is a
-// custom provider that happens to speak the protocol.
-export function subscriptionForProvider(clientType: string | null | undefined, baseUrl: unknown): ModelSource | undefined {
-  const entry = subscriptionByClientType.get(clientType ?? '')
-  if (!entry) return undefined
-  const base = normalizedBaseUrl(baseUrl)
-  return !entry.base_url || !base || base === normalizedBaseUrl(entry.base_url) ? entry : undefined
-}
-
-function normalizedBaseUrl(value: unknown): string {
-  return typeof value === 'string' ? value.trim().replace(/\/+$/, '').toLowerCase() : ''
 }
 
 // The logo models.dev serves for an entry; an id without a logo of its own gets
@@ -280,48 +232,31 @@ export function modelSourceLogo(item: ModelSource): string {
   return `https://models.dev/logos/${encodeURIComponent(item.logo ?? item.source ?? item.id)}.svg`
 }
 
-// Former provider template keys and the entry that replaced each. A provider
-// created from a template counts as configured for its entry.
-export const TEMPLATE_SOURCES: Readonly<Record<string, string>> = {
-  'anthropic': 'anthropic',
-  'azure-openai': 'azure-openai',
-  'cerebras': 'cerebras',
-  'cloudflare': 'cloudflare',
-  'codex': 'codex',
-  'deepseek': 'deepseek',
-  'fireworks': 'fireworks-ai',
-  'github-copilot': 'github-copilot',
-  'google': 'google',
-  'groq': 'groq',
-  'huggingface': 'huggingface',
-  'lmstudio': 'lmstudio',
-  'minimax': 'minimax',
-  'mistral': 'mistral',
-  'moonshot': 'moonshotai-cn',
-  'newapi': 'newapi',
-  'ollama': 'ollama',
-  'openai': 'openai',
-  'opencode-go': 'opencode-go',
-  'openrouter': 'openrouter',
-  'perplexity': 'perplexity',
-  'qwen': 'alibaba-cn',
-  'together': 'togetherai',
-  'xai': 'xai',
-  'zai': 'zai',
-  'zhipu': 'zhipuai',
+interface GalleryProvider {
+  name: string
+  config: { base_url: string }
+  source?: ModelSource
 }
 
-// The models.dev logo for a former template or preset key, through the entry
-// that replaced it.
-export function modelSourceLogoForKey(key: string): string | undefined {
-  const entry = findModelSource(TEMPLATE_SOURCES[key] ?? key)
-  return entry ? modelSourceLogo(entry) : undefined
+function normalizedBaseUrl(value: string): string {
+  return value.trim().replace(/\/+$/, '').toLowerCase()
 }
 
-// A local endpoint usually runs without an API key, and the OAuth integrations
-// sign in instead.
+export function providerGalleryEntry(provider: GalleryProvider): ModelSource | undefined {
+  if (provider.source) return provider.source
+  const baseUrl = normalizedBaseUrl(provider.config.base_url)
+  const entries = MODEL_SOURCES.filter(item => normalizedBaseUrl(item.base_url) === baseUrl)
+  if (entries.length <= 1) return entries[0]
+  // Some plans share both the endpoint and protocol.
+  return entries.find(item => item.name === provider.name)
+}
+
+export function providerLogo(provider: GalleryProvider): string | undefined {
+  const entry = providerGalleryEntry(provider)
+  return entry && modelSourceLogo(entry)
+}
+
 export function modelSourceNeedsApiKey(item: ModelSource): boolean {
-  if (item.client_type === 'openai-codex' || item.client_type === 'github-copilot') return false
   try {
     const host = new URL(item.base_url).hostname
     return host !== 'localhost' && host !== '127.0.0.1'
@@ -338,84 +273,4 @@ export function isMonochromeLogo(icon: string | null | undefined): boolean {
   const match = icon ? MODELS_DEV_LOGO.exec(icon) : null
   if (!match) return false
   return !findModelSourceBySource(decodeURIComponent(match[1]!))?.colored_logo
-}
-
-interface ProviderLike {
-  managed?: boolean
-  id?: string
-  client_type?: string
-  icon?: string
-  config?: Record<string, unknown>
-  metadata?: Record<string, unknown>
-}
-
-// The logo to show for a provider: its entry's models.dev logo. A provider
-// created before the gallery may carry an icon from the former local icon set;
-// that is ignored so every provider is drawn the same way.
-export function providerLogo(provider: ProviderLike | null | undefined): string | undefined {
-  if (provider?.managed && provider.icon === 'memoh') return 'memoh'
-  const entry = providerGalleryEntry(provider)
-  if (entry) return modelSourceLogo(entry)
-  const icon = provider?.icon
-  return icon && MODELS_DEV_LOGO.test(icon) ? icon : undefined
-}
-
-// A provider not yet created, for the gallery's draft detail. Its metadata
-// records the entry and, when there is one, the models.dev source.
-export function providerDraftFromSource(item: ModelSource) {
-  return {
-    name: item.name,
-    client_type: item.client_type,
-    icon: modelSourceLogo(item),
-    enable: false,
-    config: item.base_url ? { base_url: item.base_url } : {},
-    metadata: providerSourceMetadata(item),
-  }
-}
-
-export function providerSourceMetadata(item: ModelSource): Record<string, unknown> {
-  return { catalog: item.id, ...(item.source && { source: item.source }) }
-}
-
-function recordedSource(provider: ProviderLike | null | undefined): string | undefined {
-  const source = provider?.metadata?.source
-  return typeof source === 'string' && source ? source : undefined
-}
-
-// The models.dev source whose catalog a provider imports from: recorded on the
-// provider, or the source of the entry it was created from, which covers
-// providers made from a former template or preset.
-export function providerSource(provider: ProviderLike | null | undefined): string | undefined {
-  return recordedSource(provider) ?? providerCatalogEntry(provider)?.source
-}
-
-// The entry a provider was created from: recorded on the provider, or the
-// former template or preset it came from.
-// An entry id a later release dropped falls through to the source and the
-// former template, so the provider keeps its logo and stays configured.
-export function providerCatalogEntry(provider: ProviderLike | null | undefined): ModelSource | undefined {
-  const metadata = provider?.metadata ?? {}
-  const recorded = typeof metadata.catalog === 'string' ? findModelSource(metadata.catalog) : undefined
-  if (recorded) return recorded
-  const bySource = findModelSourceBySource(recordedSource(provider))
-  if (bySource) return bySource
-  for (const section of ['preset', 'registry']) {
-    const legacy = (metadata[section] as { source?: unknown } | undefined)?.source
-    if (typeof legacy === 'string') {
-      const id = TEMPLATE_SOURCES[legacy.replace(/\.yaml$/, '')]
-      if (id) return findModelSource(id)
-    }
-  }
-  return undefined
-}
-
-// The entry the gallery counts a provider as: the one it records, or for a
-// provider made in the custom form with a subscription's client type and
-// endpoint before that form recorded the entry, that subscription, so it is not
-// offered again.
-// Only the gallery and the logo read this; what such an older provider
-// imports from stays its own record, where the server reports the source of
-// an older OpenCode Go subscription on its official endpoint.
-export function providerGalleryEntry(provider: ProviderLike | null | undefined): ModelSource | undefined {
-  return providerCatalogEntry(provider) ?? subscriptionForProvider(provider?.client_type, provider?.config?.base_url)
 }

@@ -1,35 +1,25 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { Badge, Button, CalloutBanner, Spinner, TargetScope } from '@memohai/ui'
 import { AlertCircle, KeyRound, Link2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
-  TEMPLATE_SOURCES,
   apiErrorStatus,
   clearProviderReturn,
   currentWorkspaceSessionKey,
   providerLinkPayload,
   useWorkspaceSessionKey,
-  findModelSource,
-  modelKeys,
-  modelSourceLogo,
-  providerKeys,
-  providerSourceMetadata,
   useCreateProviderMutation,
-  useCurrentTeamId,
+  useSyncProviderMutation,
 } from '@/data'
 import { getLocationHref, replaceLocationHash } from '@/infra/browser-host'
 import { type Messages, useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
 import { buildSettingsHash } from '@/shared/routing'
-import type { ProviderRecord } from '@/pages/settings/providers/gallery-sections'
-import { useProviderModelCatalog } from '@/pages/settings/providers/useProviderModelCatalog'
 import { AuthFullscreenLayout } from './AuthFullscreenLayout'
 
 const PROVIDER_CONNECT_KIND = 'memoh-provider-import'
 
-// Key-based chat protocols supported by deep-link connect (OAuth client types cannot be prefilled).
 const ALLOWED_CONNECT_CLIENT_TYPES = new Set([
   'openai-completions',
   'openai-responses',
@@ -51,7 +41,6 @@ interface ParsedProviderConnectPayload {
   readonly baseUrl: string
   readonly apiKey: string
   readonly clientType: string
-  readonly template?: string
 }
 
 type ParsePayloadResult =
@@ -127,7 +116,6 @@ function parseProviderConnectPayload(encoded: string | null): ParsePayloadResult
       baseUrl: baseUrl.replace(/\/+$/, ''),
       apiKey,
       clientType,
-      template: optionalString(obj.template),
     },
   }
 }
@@ -178,11 +166,9 @@ function ProviderConfirmation({ scope }: { scope: string }) {
   const m = useMessages()
   const router = useRouter()
   const initialRouterHash = useRouterState({ select: (state) => state.location.hash })
-  const queryClient = useQueryClient()
-  const { teamId } = useCurrentTeamId()
   const createProvider = useCreateProviderMutation()
-  const { importProviderModels, syncProviderModelCatalog } = useProviderModelCatalog()
 
+  const syncProvider = useSyncProviderMutation()
   const lockedRef = useRef(false)
   const mountedRef = useRef(false)
   const [payloadResult, setPayloadResult] = useState<ParsePayloadResult | null>(() =>
@@ -255,63 +241,27 @@ function ProviderConfirmation({ scope }: { scope: string }) {
     try {
       const config = { base_url: p.baseUrl, api_key: p.apiKey }
 
-      const wanted = p.template?.toLowerCase()
-      const candidate = wanted ? findModelSource(TEMPLATE_SOURCES[wanted] ?? wanted) : undefined
-      const entry = candidate?.client_type === p.clientType ? candidate : undefined
-
-      const rawCreated = await createProvider.mutateAsync({
-        body: {
-          name: p.name,
-          client_type: p.clientType,
-          config,
-          ...(entry
-            ? {
-                metadata: providerSourceMetadata(entry),
-                icon: modelSourceLogo(entry),
-              }
-            : {}),
-        },
+      const created = await createProvider.mutateAsync({
+        body: { name: p.name, client_type: p.clientType, config },
       })
-
-      const created =
-        rawCreated && typeof rawCreated === 'object' && !Array.isArray(rawCreated)
-          ? (rawCreated as ProviderRecord)
-          : undefined
-      if (!created?.id) {
+      if (!created.id) {
         throw new Error('provider creation returned no id')
       }
 
       if (!active()) return
       // Best-effort model import so the provider is immediately ready on the detail page.
       try {
-        if (entry) {
-          await importProviderModels(created)
-        } else {
-          await syncProviderModelCatalog(created.id)
-        }
+        await syncProvider.mutateAsync({ id: created.id })
       } catch (error) {
         if (!active()) return
         toast.error(m.models_importFailed())
-        // Creation already succeeded. A denied import must not seed the
-        // previous account's record or offer to submit its credential again.
+        // Creation already succeeded. Do not offer to submit its credential again.
         if (apiErrorStatus(error) === 401 || apiErrorStatus(error) === 403) {
           navigateToProviders()
           return
         }
       }
       if (!active()) return
-
-      // Seed the providers list cache before navigating so the detail view resolves immediately.
-      queryClient.setQueryData<ProviderRecord[] | undefined>(
-        providerKeys.list(teamId),
-        (current) => {
-          if (!Array.isArray(current)) return [created]
-          if (current.some((item) => item.id === created.id)) return current
-          return [created, ...current]
-        },
-      )
-      void queryClient.invalidateQueries({ queryKey: providerKeys.list(teamId) })
-      void queryClient.invalidateQueries({ queryKey: modelKeys.list(teamId) })
 
       navigateToProviders(created.id)
     } catch (error) {

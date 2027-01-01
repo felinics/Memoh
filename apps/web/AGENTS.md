@@ -20,12 +20,12 @@ Upper layers may only call lower layers (enforced by `eslint.config.mjs`). Do no
 | `src/editions/` | Edition registration layer (`oss/` default; external editions injected via `setActiveEdition`) | `pages/`, `modules/`, `embeds/`, `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/embeds/` | Lazy panels, charts, and file editing state | `shared/`, `data/`, `infra/`, `@memohai/{ui,core}` |
 | `src/shared/` | Shared business utilities (Rule of Two) | `data/`, `infra/`, `@memohai/{ui,core}` |
-| `src/data/` | Only layer allowed to import `@memohai/sdk`: request headers, error unwrapping, 401 dedupe, WS/SSE, TanStack Query hooks | `infra/`, `@memohai/{sdk,core}` |
+| `src/data/` | Request headers, error unwrapping, 401 dedupe, WS/SSE, TanStack Query hooks | `infra/`, `@memohai/core` |
 | `src/infra/` | Technical glue (BrowserHost, Paraglide i18n, Sentry, file drag guard, tab-isolated storage) | `@memohai/core` |
 
 Horizontal packages:
 - `packages/core` (`@memohai/core`): pure TS kernel (`host` / `commands` / `chat-engine`), **no `react` / `react-dom` / DOM**.
-- `packages/ui` (`@memohai/ui`): Base UI + Tailwind v4 primitives and shells, **no business code, `@memohai/sdk`, TanStack Query, or Zustand**.
+- `packages/ui` (`@memohai/ui`): Base UI + Tailwind v4 primitives and shells, **no business code, TanStack Query, or Zustand**.
 
 ## 2. Edition Injection
 

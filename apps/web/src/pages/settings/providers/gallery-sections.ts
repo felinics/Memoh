@@ -1,16 +1,18 @@
-import type {
-  useModelsQuery,
-  useProviderOAuthStatusQuery,
-  useProvidersQuery,
-  useProviderTemplatesQuery,
-} from '@/data'
+import type { ModelSource, useModelsQuery } from '@/data'
 import { getMessages, type Messages } from '@/infra/i18n'
 import { lookupErrorMessage } from '@/shared/i18n/error-messages'
 
-export type ProviderRecord = NonNullable<ReturnType<typeof useProvidersQuery>['data']>[number]
+export interface ProviderRecord {
+  readonly id?: string
+  readonly name: string
+  readonly client_type: string
+  readonly enable: boolean
+  readonly layeredCatalog?: boolean
+  readonly config: { base_url: string; has_secret?: boolean; no_auth?: boolean }
+  readonly source?: ModelSource
+}
+
 export type ModelRecord = NonNullable<ReturnType<typeof useModelsQuery>['data']>[number]
-export type ProviderTemplateRecord = NonNullable<ReturnType<typeof useProviderTemplatesQuery>['data']>[number]
-export type ProviderOAuthStatusRecord = NonNullable<ReturnType<typeof useProviderOAuthStatusQuery>['data']>
 
 export interface GallerySection<T> {
   readonly key: string

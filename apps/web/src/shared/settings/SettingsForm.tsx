@@ -76,9 +76,8 @@ export function SettingsForm({
     })
   }
 
-  function renderControl(item: FormControl, index: number) {
-    const key = item.type === 'info' ? `note:${index}` : item.id
-    return <WebControl key={key} item={item} formId={formId} web={web} busy={busy} />
+  function renderControl(item: FormControl) {
+    return <WebControl key={item.id} item={item} formId={formId} web={web} busy={busy} />
   }
 
   const large = web?.size === 'lg'
@@ -103,14 +102,13 @@ export function SettingsForm({
             }}
           >
             <FormStack>
-              {sections.flat().map((row, index) => {
-                if (!('controls' in row)) return renderControl(row, index)
+              {sections.flat().map(row => {
+                if (!('controls' in row)) return renderControl(row)
                 const { controls } = row
                 const first = controls[0]
                 if (!first) return null
-                const key = first.type === 'info' ? `row:${index}` : first.id
                 return (
-                  <div key={key} className={cn('grid grid-cols-1 gap-3', controls.length > 1 && columns[row.columns])}>
+                  <div key={first.id} className={cn('grid grid-cols-1 gap-3', controls.length > 1 && columns[row.columns])}>
                     {controls.map(renderControl)}
                   </div>
                 )
@@ -154,9 +152,6 @@ function WebControl({ item, formId, web, busy }: {
   web?: WebPresentation
   busy: boolean
 }) {
-  if (item.type === 'info') {
-    return <div className={cn(inset, 'text-[12.5px] leading-relaxed text-ink-2')}>{item.label}</div>
-  }
   const field = web?.field?.(item.id)
   const id = field?.id ?? `${formId}-${item.id}`
   const disabled = busy || item.disabled

@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react'
 import { parseApiError } from '@memoh/api-sdk'
-import { client } from '@memohai/sdk/client'
 import { getBrowserHost } from '@/infra/browser-host'
 import { readTabScopedRaw, writeTabScopedRaw } from '@/infra/tab-storage'
 import {
@@ -10,7 +9,7 @@ import {
   runTeamSwitchHooks,
   setUnauthorizedHandler,
 } from '../sync/auth-session'
-import { platformApiErrorFromResponse, withErrorResponse } from './errors'
+import { platformApiErrorFromResponse } from './errors'
 
 export { CURRENT_TEAM_STORAGE_KEY }
 
@@ -58,11 +57,6 @@ export function useCurrentTeamId(): {
   }
 }
 
-export function dataPlaneTeamHeaders(teamId?: string): Record<string, string> | undefined {
-  const resolved = (teamId ?? getCurrentTeamId()).trim()
-  return resolved ? { 'X-Team-ID': resolved } : undefined
-}
-
 /**
  * Unified workspace scope gate for Data Plane queries:
  * - Multi-tenant hosts require a non-empty `teamId`.
@@ -82,12 +76,7 @@ export interface SetupApiClientOptions {
   onUnauthorized?: () => void
 }
 
-export interface SdkUrlOptions {
-  url: string
-  path?: Record<string, unknown>
-  query?: Record<string, unknown>
-}
-
+let configuredBaseUrl: string | undefined
 let configuredBaseFetch: typeof fetch | undefined
 let configuredPlatformBaseUrl: string | undefined
 let hasExplicitPlatformBaseUrl = false
@@ -103,11 +92,6 @@ function parseAbsoluteOrigin(value: string): string | null {
   }
 }
 
-export function getApiBase(): string {
-  const raw = client.getConfig().baseUrl?.trim() || getBrowserHost().getRuntimeConfig().apiBaseUrl || '/api/memoh'
-  return raw.replace(/\/+$/, '') || '/api/memoh'
-}
-
 export function getPlatformApiBase(): string {
   const raw = (
     configuredPlatformBaseUrl
@@ -118,7 +102,7 @@ export function getPlatformApiBase(): string {
     return raw
   }
   if (!hasExplicitPlatformBaseUrl) {
-    const apiOrigin = parseAbsoluteOrigin(getApiBase())
+    const apiOrigin = parseAbsoluteOrigin(configuredBaseUrl || getBrowserHost().getRuntimeConfig().apiBaseUrl)
     const currentOrigin =
       typeof window !== 'undefined' && window.location
         ? window.location.origin
@@ -138,39 +122,6 @@ export function getPublicOrigin(): string {
     return (window.location.origin || `${window.location.protocol}//${window.location.host}`).replace(/\/+$/, '')
   }
   return ''
-}
-
-export function sdkRawFetch(): typeof fetch {
-  return configuredBaseFetch ?? globalThis.fetch
-}
-
-/**
- * Build a Data Plane (`/api/memoh`) URL for browser subresources (`<img>`, `<a>`,
- * raw fetch, WebSocket) that cannot send `X-Team-ID`. Always appends `?team_id=`
- * when a team is active.
- */
-export function sdkApiUrl(options: SdkUrlOptions): string {
-  const query: Record<string, unknown> = { ...options.query }
-  const teamId = getCurrentTeamId()
-  if (teamId && query.team_id === undefined) {
-    query.team_id = teamId
-  }
-  const trimmedUrl = options.url.trim()
-  if (/^https?:\/\//i.test(trimmedUrl)) {
-    const absolute = new URL(trimmedUrl)
-    for (const [key, value] of Object.entries(query)) {
-      if (value !== undefined && value !== null) {
-        absolute.searchParams.set(key, String(value))
-      }
-    }
-    return absolute.toString()
-  }
-  return client.buildUrl({
-    ...client.getConfig(),
-    baseUrl: getApiBase(),
-    ...options,
-    query,
-  })
 }
 
 export function platformApiUrl(path: string): string {
@@ -198,7 +149,7 @@ function platformRequest(
     headers.delete('X-Team-Id')
     headers.delete('X-Team-ID')
   }
-  const fetchImpl = sdkRawFetch()
+  const fetchImpl = configuredBaseFetch ?? globalThis.fetch
   return fetchImpl(platformApiUrl(path), {
     ...init,
     credentials: 'include',
@@ -277,86 +228,9 @@ export async function browserSessionEnded(): Promise<boolean> {
   }
 }
 
-let sessionProbe: { version: number; pending: Promise<boolean> } | undefined
-
-// A workspace can reject access while the platform cookie is still valid,
-// e.g. during provisioning. Preserve the request error but only reset the
-// entire app on confirmed expiry. Concurrent requests share the same check.
-export async function handleWorkspaceUnauthorized(version: number): Promise<void> {
-  if (version !== getAuthRequestVersion()) return
-  const config = getBrowserHost().getRuntimeConfig()
-  if (config.hostKind === 'browser' && config.requiresTeamScope) {
-    if (sessionProbe?.version !== version) {
-      const pending = browserSessionEnded().finally(() => {
-        if (sessionProbe?.pending === pending) sessionProbe = undefined
-      })
-      sessionProbe = { version, pending }
-    }
-    if (!await sessionProbe.pending) return
-  }
-  handleUnauthorized(version)
-}
-
-function createApiFetch(baseFetch?: typeof fetch): typeof fetch {
-  return async (input, init) => {
-    const version = getAuthRequestVersion()
-    const fetchImpl = baseFetch ?? globalThis.fetch
-    const response =
-      input instanceof Request
-        ? await fetchImpl(input, init)
-        : await fetchImpl(input, { ...init, credentials: init?.credentials ?? 'include' })
-    if (response.status === 401) {
-      await handleWorkspaceUnauthorized(version)
-    }
-    return response
-  }
-}
-
-function addDataPlaneTeamHeader(request: Request): Request {
-  const teamId = getCurrentTeamId()
-  if (teamId && !request.headers.has('X-Team-ID')) {
-    request.headers.set('X-Team-ID', teamId)
-  }
-  return request
-}
-
-function attachErrorResponseStatus(error: unknown, response?: Response): unknown {
-  const status = response?.status
-  if (typeof status !== 'number') return error
-  if (error instanceof Error) {
-    if (typeof (error as { status?: unknown }).status !== 'number') {
-      ;(error as Error & { status?: number }).status = status
-    }
-    return error
-  }
-  if (error && typeof error === 'object' && !Array.isArray(error)) {
-    if (typeof (error as { status?: unknown }).status === 'number') return error
-    return { ...(error as Record<string, unknown>), status }
-  }
-  if (typeof error === 'string') {
-    return error ? { status, message: error } : { status }
-  }
-  return { status }
-}
-
-function installSdkInterceptors(): void {
-  if (!client.interceptors.error.exists(withErrorResponse)) {
-    client.interceptors.error.use(withErrorResponse)
-  }
-  if (!client.interceptors.error.exists(attachErrorResponseStatus)) {
-    client.interceptors.error.use(attachErrorResponseStatus)
-  }
-  if (!client.interceptors.request.exists(addDataPlaneTeamHeader)) {
-    client.interceptors.request.use(addDataPlaneTeamHeader)
-  }
-}
-
-/**
- * Configure the dual-plane `@memohai/sdk` Data Plane (`/api/memoh`) and
- * Control Plane (`/api/v1`) clients.
- */
 export function setupApiClient(options: SetupApiClientOptions = {}): void {
   const hostConfig = getBrowserHost().getRuntimeConfig()
+  configuredBaseUrl = options.baseUrl?.trim() || hostConfig.apiBaseUrl
   configuredBaseFetch = options.fetch
   hasExplicitPlatformBaseUrl = options.platformBaseUrl !== undefined
   configuredPlatformBaseUrl = options.platformBaseUrl ?? hostConfig.platformApiBaseUrl
@@ -365,14 +239,4 @@ export function setupApiClient(options: SetupApiClientOptions = {}): void {
   if (options.onUnauthorized !== undefined) {
     setUnauthorizedHandler(options.onUnauthorized)
   }
-
-  client.setConfig({
-    baseUrl: options.baseUrl ?? hostConfig.apiBaseUrl,
-    credentials: 'include',
-    fetch: createApiFetch(options.fetch),
-  })
-
-  installSdkInterceptors()
 }
-
-export { client as sdkClient }

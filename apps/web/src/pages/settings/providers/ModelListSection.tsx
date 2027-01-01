@@ -1,14 +1,11 @@
 import {
   Button,
   EmptyState,
-  IconButton,
-  InlineLoadingRow,
   SearchInput,
   SettingsSection,
-  Spinner,
   TablePaginationBar,
 } from '@memohai/ui'
-import { Plus, RefreshCw, Search } from 'lucide-react'
+import { Plus, Search } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useMessages } from '@/infra/i18n'
 import { CreateModelDialog } from './CreateModelDialog'
@@ -21,20 +18,12 @@ const PAGE_SIZE = 8
 export interface ModelListSectionProps {
   readonly fallback?: ReactNode
   readonly providerId?: string
-  readonly models: readonly ModelRecord[] | undefined
+  readonly models: readonly ModelRecord[]
   readonly deleteModelLoading: boolean
   readonly remoteDisabled: boolean
   readonly layeredCatalog: boolean
-  readonly managed?: boolean
-  readonly catalogManaged?: boolean
-  readonly clientType?: string
-  readonly syncModelsLoading?: boolean
-  readonly source?: string
-  readonly preview?: boolean
-  readonly previewLoading?: boolean
-  readonly previewError?: boolean
+  readonly clientType: string
   readonly onDelete: (id: string) => void
-  readonly onSync: () => void
 }
 
 export function ModelListSection({
@@ -44,16 +33,8 @@ export function ModelListSection({
   deleteModelLoading,
   remoteDisabled,
   layeredCatalog,
-  managed = false,
-  catalogManaged = false,
   clientType,
-  syncModelsLoading = false,
-  source,
-  preview = false,
-  previewLoading = false,
-  previewError = false,
   onDelete,
-  onSync,
 }: ModelListSectionProps) {
   const m = useMessages()
   const [searchQuery, setSearchQuery] = useState('')
@@ -61,25 +42,16 @@ export function ModelListSection({
   const [modelDialogOpen, setModelDialogOpen] = useState(false)
   const [editingModel, setEditingModel] = useState<ModelRecord | null>(null)
 
-  const allModels = models ?? []
-  const searchVisible = allModels.length > 0
-
-  const availableModels =
-    managed || catalogManaged
-      ? allModels.filter(
-          (model) =>
-            (model.config as Record<string, unknown> | undefined)?.catalog_available !== false,
-        )
-      : allModels
+  const searchVisible = models.length > 0
 
   const keyword = searchQuery.trim().toLowerCase()
   const filteredModels = keyword
-    ? availableModels.filter((model) => {
+    ? models.filter((model) => {
         const name = (model.name ?? '').toLowerCase()
         const modelId = (model.model_id ?? '').toLowerCase()
         return name.includes(keyword) || modelId.includes(keyword)
       })
-    : availableModels
+    : models
 
   const totalPages = Math.max(1, Math.ceil(filteredModels.length / PAGE_SIZE))
   const safePage = Math.min(currentPage, totalPages)
@@ -103,10 +75,9 @@ export function ModelListSection({
     setModelDialogOpen(true)
   }
 
-  const canEdit = !!providerId && !managed && !layeredCatalog
+  const canEdit = !!providerId && !layeredCatalog
   const editor = canEdit && (
     <CreateModelDialog
-      hideType
       open={modelDialogOpen}
       onOpenChange={setModelDialogOpen}
       providerId={providerId}
@@ -115,7 +86,6 @@ export function ModelListSection({
     />
   )
 
-  const emptyDescription = previewError ? m.models_sourcePreviewFailedDescription() : undefined
 
   const content = fallback ?? (
     <SettingsSection title={m.models_title()}>
@@ -131,31 +101,13 @@ export function ModelListSection({
 
         {providerId && (
           <div className="ml-auto flex shrink-0 items-center gap-2 max-md:ml-0 max-md:w-full">
-            {!managed ? (
-              <ImportModelsDialog
-                disabled={remoteDisabled}
-                providerId={providerId}
-                size="md"
-                mode={allModels.length > 0 ? 'refresh' : 'import'}
-                clientType={clientType}
-                source={source}
-                className="max-md:h-10 max-md:flex-1"
-              />
-            ) : (
-              <IconButton
-                label={m.common_refresh()}
-                size="lg"
-                disabled={remoteDisabled || syncModelsLoading}
-                onClick={onSync}
-                className="max-md:ml-auto max-md:size-10"
-              >
-                {syncModelsLoading ? (
-                  <Spinner size="sm" />
-                ) : (
-                  <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                )}
-              </IconButton>
-            )}
+            <ImportModelsDialog
+              disabled={remoteDisabled}
+              providerId={providerId}
+              size="md"
+              mode={models.length > 0 ? 'refresh' : 'import'}
+              className="max-md:h-10 max-md:flex-1"
+            />
 
             {canEdit && (
               <Button
@@ -175,9 +127,7 @@ export function ModelListSection({
       {layeredCatalog && (
         <p className="px-3.5 pb-3 text-sm text-ink-3">{m.models_layeredCatalogHint()}</p>
       )}
-      {previewLoading ? (
-        <InlineLoadingRow surface="card-row">{m.models_sourcePreviewLoading()}</InlineLoadingRow>
-      ) : allModels.length > 0 ? (
+      {models.length > 0 ? (
         filteredModels.length === 0 ? (
           <EmptyState
             size="sm"
@@ -190,11 +140,10 @@ export function ModelListSection({
               {displayedModels.map((model, index) => (
                 <ModelItemRow
                   remoteDisabled={remoteDisabled}
-                  key={model.id || `${model.provider_id ?? 'preview'}:${model.model_id ?? index}`}
+                  key={model.id}
                   model={model}
                   deleteLoading={deleteModelLoading}
-                  managed={managed} readOnly={layeredCatalog}
-                  preview={preview}
+                  readOnly={layeredCatalog}
                   last={index === displayedModels.length - 1}
                   onEdit={handleOpenEdit}
                   onDelete={onDelete}
@@ -222,8 +171,7 @@ export function ModelListSection({
       ) : (
         <EmptyState
           size="sm"
-          title={previewError ? m.models_sourcePreviewFailed() : m.models_emptyTitle()}
-          description={emptyDescription}
+          title={m.models_emptyTitle()}
         />
       )}
     </SettingsSection>

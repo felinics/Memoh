@@ -1,5 +1,5 @@
 import { isValidTargetKey } from '@memohai/core/targets'
-import { getPublicOrigin, sdkApiUrl } from '@/data'
+import { getPublicOrigin } from '@/data'
 import { normalizeRouteHandle } from '@/shared/routing/bot-route'
 
 export interface ParsedLocalhostAddress {
@@ -15,11 +15,10 @@ export type MarkdownLinkTarget =
   | { readonly kind: 'native'; readonly href: string }
 
 export type MarkdownImageResolution =
-  | { readonly kind: 'image'; readonly url: string; readonly workspacePath?: string }
+  | { readonly kind: 'image'; readonly url: string }
   | { readonly kind: 'workspace-link'; readonly workspacePath: string }
   | { readonly kind: 'error' }
 
-const BOT_MEDIA_PATH_RE = /^\/bots\/([0-9a-f-]+)\/media\/([0-9a-f]{64})(?:[?#].*)?$/i
 const SCHEME_PREFIX_RE = /^[a-z][a-z\d+.-]*:/i
 const PORT_IN_URL_RE = /^[a-z][a-z\d+.-]*:\/\/(?:\[[^\]]+\]|[^/:?#]+):(\d+)/i
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/
@@ -163,29 +162,10 @@ export function classifyMarkdownLink(
 
 export function resolveMarkdownImageSource(
   rawSrc: string | undefined,
-  options: { botId?: string; teamId?: string } = {},
 ): MarkdownImageResolution {
   const value = (rawSrc ?? '').trim()
-  if (!value || value.startsWith('memoh-media-error:')) {
+  if (!value || value.startsWith('memoh-media-error:') || /^\/bots\/[0-9a-f-]+\/media\/[0-9a-f]{64}(?:[?#].*)?$/i.test(value)) {
     return { kind: 'error' }
-  }
-
-  const botMediaMatch = BOT_MEDIA_PATH_RE.exec(value)
-  if (botMediaMatch) {
-    const query: Record<string, unknown> = {}
-    const teamId = options.teamId?.trim()
-    if (teamId) query.team_id = teamId
-    return {
-      kind: 'image',
-      url: sdkApiUrl({
-        url: '/bots/{bot_id}/media/{content_hash}',
-        path: {
-          bot_id: botMediaMatch[1]!,
-          content_hash: botMediaMatch[2]!,
-        },
-        query,
-      }),
-    }
   }
 
   if (/^https?:\/\//i.test(value) || value.startsWith('//') || value.startsWith('blob:') || SAFE_DATA_IMAGE_RE.test(value)) {
@@ -196,22 +176,6 @@ export function resolveMarkdownImageSource(
   if ((value.startsWith('/') && !value.startsWith('//')) || !SCHEME_PREFIX_RE.test(value)) {
     const workspacePath = decodeCleanPath(value)
     if (!workspacePath) return { kind: 'error' }
-
-    const botId = options.botId?.trim()
-    if (botId) {
-      const query: Record<string, unknown> = { path: workspacePath }
-      const teamId = options.teamId?.trim()
-      if (teamId) query.team_id = teamId
-      return {
-        kind: 'image',
-        url: sdkApiUrl({
-          url: '/bots/{bot_id}/container/fs/download',
-          path: { bot_id: botId },
-          query,
-        }),
-        workspacePath,
-      }
-    }
     return { kind: 'workspace-link', workspacePath }
   }
 

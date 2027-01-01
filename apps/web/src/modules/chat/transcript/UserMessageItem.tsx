@@ -6,14 +6,13 @@ import { useChatImage } from '@/data/chat/transcript'
 import { useMessages } from '@/infra/i18n'
 import { runtimeGoalObjective } from '../composer/runtime-commands'
 import { isImeComposing } from '../composer/useComposerFocusController'
-import { FileCard, resolveFileCardImageItem } from '../file-card'
+import { FileCard } from '../file-card'
 
 export interface UserMessageItemProps {
   readonly message: ChatUserTurn
   readonly historyActions?: MenuAction[]
   readonly runtimeType?: string
   readonly uploading?: boolean
-  readonly botId?: string
   readonly teamId?: string
   readonly dense?: boolean
   readonly afterReply?: boolean
@@ -31,25 +30,19 @@ export interface UserMessageItemProps {
 
 function ChatImage({ attachment, teamId }: { attachment: ChatUserTurn['attachments'][number]; teamId: string }) {
   const image = useChatImage(teamId, attachment.storage_key!)
-  return <FileCard attachment={attachment} teamId={teamId} url={image.data} />
+  return <FileCard attachment={attachment} url={image.data} />
 }
 
 function MessageReference({
   message,
-  botId,
-  teamId,
   onLocateReply,
-}: Pick<UserMessageItemProps, 'message' | 'botId' | 'teamId' | 'onLocateReply'>) {
+}: Pick<UserMessageItemProps, 'message' | 'onLocateReply'>) {
   const m = useMessages()
   const { reply, forward } = message
   if (!reply && !forward) return null
 
   const sender = forward?.sender || forward?.from_conversation_id || forward?.from_user_id
   const image = reply?.attachments?.find((item) => item.type === 'image' || item.mime?.startsWith('image/'))
-  // An embedded preview must not open the original provider's URL on load.
-  const thumbnail = image?.content_hash && botId
-    ? resolveFileCardImageItem({ attachment: image, botId, teamId, url: '' })
-    : null
   const detail = reply?.preview || (image && m.chat_replyPhoto()) || reply?.attachments?.[0]?.name
   const id = reply?.message_id
   const label = reply && (
@@ -60,9 +53,6 @@ function MessageReference({
         </span>
         {detail && <span className="line-clamp-2 break-words text-ink-2">{detail}</span>}
       </span>
-      {thumbnail && (
-        <img src={thumbnail.src} alt="" loading="lazy" className="size-10 shrink-0 rounded-md object-cover" />
-      )}
     </>
   )
   const style = 'flex max-w-[85%] items-center gap-3 border-s-2 border-line ps-2.5 text-start text-[13px] text-ink-2'
@@ -88,7 +78,6 @@ export const UserMessageItem = memo(function UserMessageItem({
   message,
   runtimeType,
   uploading,
-  botId,
   teamId,
   dense = false,
   afterReply = false,
@@ -168,7 +157,7 @@ export const UserMessageItem = memo(function UserMessageItem({
       )}
     >
       {(message.reply || message.forward) && (
-        <MessageReference message={message} botId={botId} teamId={teamId} onLocateReply={onLocateReply} />
+        <MessageReference message={message} onLocateReply={onLocateReply} />
       )}
       {attachments.length > 0 && (
         <div className="flex max-w-[85%] flex-wrap justify-end gap-2">
@@ -182,10 +171,8 @@ export const UserMessageItem = memo(function UserMessageItem({
             <ChatImage key={`${teamId}:${att.storage_key}:${index}`} attachment={att} teamId={teamId} />
           ) : (
             <FileCard
-              key={att.id ?? att.content_hash ?? att.path ?? index}
+              key={att.id ?? att.path ?? index}
               attachment={att}
-              botId={botId}
-              teamId={teamId}
               onOpenFile={onOpenFile}
             />
           ))}

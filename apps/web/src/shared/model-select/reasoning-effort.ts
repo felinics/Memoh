@@ -32,13 +32,6 @@ export interface NormalizedReasoningOptions {
   readonly efforts: readonly string[]
 }
 
-export function getModelDescription(config: unknown): string | undefined {
-  if (!config || typeof config !== 'object') return undefined
-  const description = (config as { description?: unknown }).description
-  if (typeof description !== 'string') return undefined
-  return description.trim() || undefined
-}
-
 export function matchesModelSearch(
   query: string,
   values: readonly (string | undefined)[],

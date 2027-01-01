@@ -547,7 +547,6 @@ export interface AssistantMessageItemProps {
   readonly message: ChatAssistantTurn
   readonly botId?: string
   readonly botHandle?: string
-  readonly teamId?: string
   readonly dense?: boolean
   readonly isLatest?: boolean
   readonly isSessionStreaming?: boolean
@@ -574,7 +573,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
   historyActions,
   message,
   botId,
-  teamId,
   dense = false,
   isLatest = false,
   isSessionStreaming = false,
@@ -656,8 +654,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 blocks={item.blocks}
                 messageId={message.id}
                 active={isTurnBusy && item.lastBlockIndex === lastVisibleIndex}
-                botId={botId}
-                teamId={teamId}
                 onOpenFile={onOpenFile}
                 onOpenSubSession={onOpenSubSession}
                 onRespondApproval={onRespondApproval}
@@ -675,8 +671,6 @@ export const AssistantMessageItem = memo(function AssistantMessageItem({
                 <MarkdownRenderContextProvider
                   allowTargets
                   key={item.key}
-                  botId={botId}
-                  teamId={teamId}
                   onOpenWorkspaceFile={onOpenFile ? openMarkdownFile : undefined}
                   onOpenBrowserPreview={onOpenBrowserPreview}
                 >

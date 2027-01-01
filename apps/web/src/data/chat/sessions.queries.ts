@@ -1,5 +1,4 @@
 import type { PinnedSessionRef } from '@memohai/core/sidebar'
-import type { SessionSession } from '@memohai/sdk'
 import { useInfiniteQuery, type InfiniteData } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useWorkspaceSessionKey } from '../account/workspace-session'
@@ -10,7 +9,6 @@ import { hasWorkspaceScope } from '../transport/client'
 import { chatClient, getCurrentTeamId, observationClient } from '../v2'
 
 export const DEFAULT_SESSIONS_PAGE_LIMIT = 100
-export type SessionRecord = SessionSession
 
 interface SessionsListQuery {
   readonly cursor?: string
@@ -18,7 +16,11 @@ interface SessionsListQuery {
   readonly includeArchived?: boolean
 }
 
-type DirectorySession = SessionRecord & {
+export interface SessionRecord {
+  readonly title: string
+  readonly created_at?: string
+  readonly updated_at?: string
+  readonly attention_kind?: 'needs_input'
   readonly id: string
   // Unlike the live transcript, the directory is persisted as JSON.
   readonly turnClock?: string
@@ -28,14 +30,14 @@ type DirectorySession = SessionRecord & {
 }
 
 interface SessionsListResult {
-  readonly items: DirectorySession[]
+  readonly items: SessionRecord[]
   readonly next_cursor: string
 }
 
 export interface TeamSessionItem {
   readonly id: string
   readonly botId: string
-  readonly session: DirectorySession
+  readonly session: SessionRecord
 }
 
 export const sessionKeys = {
@@ -52,7 +54,6 @@ function sessionTime(value?: { seconds: bigint; nanos: number }) {
 }
 
 export async function fetchSessions(
-  botId: string,
   query?: SessionsListQuery,
   signal?: AbortSignal,
   teamId = getCurrentTeamId(),
@@ -64,7 +65,7 @@ export async function fetchSessions(
   return {
     next_cursor: page.nextPageToken,
     items: page.items.map(item => ({
-      bot_id: botId, id: item.conversationId, title: item.title.trim() || item.preview, type: 'chat', channel_type: 'web',
+      id: item.conversationId, title: item.title.trim() || item.preview,
       turnClock: item.turnClock.toString(), turnOpen: item.turnOpen, archived: !!item.archivedAt,
       deletionBlocked: item.turnOpen || item.waiting || item.activeChildCount > 0,
       attention_kind: item.hasPendingAsk ? 'needs_input' : undefined,
@@ -88,7 +89,7 @@ export function useTeamSessionsQuery({ pinned = [], teamId = getCurrentTeamId() 
   const directory = useInfiniteQuery({
     queryKey: [...sessionKeys.directory(teamId), scope, { includeArchived }],
     initialPageParam: '',
-    queryFn: ({ pageParam, signal }) => fetchSessions('default', { cursor: pageParam, includeArchived }, signal, teamId),
+    queryFn: ({ pageParam, signal }) => fetchSessions({ cursor: pageParam, includeArchived }, signal, teamId),
     getNextPageParam: page => page.next_cursor || undefined,
     enabled: !!scope && hasWorkspaceScope(teamId),
     refetchInterval: 15_000,

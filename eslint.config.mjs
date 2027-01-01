@@ -32,11 +32,6 @@ const WEB_BASE_RESTRICTED_IMPORTS = [
   },
 ]
 
-const SDK_RESTRICTED_IMPORT = {
-  group: ['@memohai/sdk', '@memohai/sdk/*'],
-  message: 'Do not import @memohai/sdk outside apps/web/src/data/.',
-}
-
 const FETCH_RESTRICTED_GLOBAL = {
   name: 'fetch',
   message: 'Do not use raw global fetch; go through apps/web/src/data/.',
@@ -57,21 +52,18 @@ const layerPatterns = layers => layers.flatMap(layer => [
 
 /**
  * @param {{
- *   allowSdk?: boolean,
  *   allowHeavyEmbeds?: boolean,
  *   allowParaglide?: boolean,
  *   extra?: Array<{ group: string[], message: string, importNames?: string[] }>,
  * }} [options]
  */
 const webRestrictedImports = ({
-  allowSdk = false,
   allowHeavyEmbeds = false,
   allowParaglide = false,
   extra = [],
 } = {}) => ['error', {
   patterns: [
     ...WEB_BASE_RESTRICTED_IMPORTS,
-    ...(allowSdk ? [] : [SDK_RESTRICTED_IMPORT]),
     ...(allowHeavyEmbeds ? [] : [HEAVY_EMBED_RESTRICTED_IMPORT]),
     ...(allowParaglide ? [] : [PARAGLIDE_MESSAGES_RESTRICTED_IMPORT]),
     ...extra,
@@ -122,7 +114,6 @@ export default [
       '**/cache/**',
       '**/target/**',
       '**/.toolkit/**',
-      'packages/sdk/src/**',
       'packages/icons/**',
       'apps/desktop/**',
       'apps/web/src/paraglide/**',
@@ -264,7 +255,7 @@ export default [
     },
   },
 
-  // Hard Guardrail 1: @memohai/sdk is ONLY allowed inside apps/web/src/data/ (entry + application layer).
+  // Hard Guardrail 1: apply the base Web import restrictions to entry points and the application layer.
   {
     files: [
       'apps/web/src/*.{ts,tsx}',
@@ -275,7 +266,7 @@ export default [
     },
   },
 
-  // Hard Guardrail 2: packages/ui must have zero business, SDK, Query, Router, Zustand, or i18n deps.
+  // Hard Guardrail 2: packages/ui must have zero business, Query, Router, Zustand, or i18n deps.
   {
     files: ['packages/ui/src/**/*.{ts,tsx}'],
     rules: {
@@ -285,8 +276,6 @@ export default [
           HEAVY_EMBED_RESTRICTED_IMPORT,
           {
             group: [
-              '@memohai/sdk',
-              '@memohai/sdk/*',
               '@memohai/core',
               '@memohai/core/*',
               '@memohai/web',
@@ -298,7 +287,7 @@ export default [
               '@inlang/paraglide-js',
               '@/*',
             ],
-            message: 'packages/ui must not depend on app code, @memohai/sdk, TanStack Query/Router, Zustand, or Paraglide.',
+            message: 'packages/ui must not depend on app code, TanStack Query/Router, Zustand, or Paraglide.',
           },
         ],
       }],
@@ -392,7 +381,6 @@ export default [
     files: ['apps/web/src/data/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': webRestrictedImports({
-        allowSdk: true,
         extra: [{
           group: [
             ...layerPatterns(['application', 'pages', 'modules', 'editions', 'embeds', 'shared']),

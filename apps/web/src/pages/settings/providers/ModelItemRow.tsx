@@ -1,7 +1,6 @@
 import { SettingsIcon } from '@memohai/icon/ui'
 import {
   ConfirmDialog,
-  Badge,
   ActionSheet,
   ConfirmPopover,
   HoverCard,
@@ -13,7 +12,7 @@ import {
   cn,
   useIsMobileViewport,
 } from '@memohai/ui'
-import { Binary, MoreHorizontal, Trash2, Zap } from 'lucide-react'
+import { MoreHorizontal, Trash2, Zap } from 'lucide-react'
 import { useState } from 'react'
 import {
   parseMemohError,
@@ -21,7 +20,6 @@ import {
 } from '@/data'
 import { getMessages, useMessages } from '@/infra/i18n'
 import { formatLocalizedApiError } from '@/shared/feedback/toast-error'
-import { ModelDescriptionTooltip, getModelDescription } from '@/shared/model-select'
 import {
   asProviderTestProbeResult,
   extractUpstreamError,
@@ -35,8 +33,6 @@ export interface ModelItemRowProps {
   readonly deleteLoading: boolean
   readonly remoteDisabled: boolean
   readonly readOnly: boolean
-  readonly managed?: boolean
-  readonly preview?: boolean
   readonly last?: boolean
   readonly onEdit: (model: ModelRecord) => void
   readonly onDelete: (id: string) => void
@@ -47,8 +43,6 @@ export function ModelItemRow({
   deleteLoading,
   remoteDisabled,
   readOnly,
-  managed = false,
-  preview = false,
   last = false,
   onEdit,
   onDelete,
@@ -64,7 +58,6 @@ export function ModelItemRow({
   const [actionsOpen, setActionsOpen] = useState(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
-  const modelDescription = getModelDescription(model.config)
   const displayName = model.name?.trim() || model.model_id || ''
   const showModelId = Boolean(model.name?.trim() && model.model_id && model.name.trim() !== model.model_id)
 
@@ -78,7 +71,7 @@ export function ModelItemRow({
           : 'neutral'
 
   async function handleRunTest() {
-    if (!model.id || managed || remoteDisabled || testLoading) return
+    if (remoteDisabled || testLoading) return
     setTestLoading(true)
     setTestResult(null)
     setTestError('')
@@ -119,19 +112,9 @@ export function ModelItemRow({
       >
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
-            <ModelDescriptionTooltip description={modelDescription}>
-              <span className="truncate text-[13.5px] font-medium text-ink max-md:text-[14.5px]">
-                {displayName}
-              </span>
-            </ModelDescriptionTooltip>
-
-            {model.type === 'embedding' && (
-              <Badge variant="neutral" size="xs" className="shrink-0">
-                <Binary size={11} strokeWidth={1.75} aria-hidden="true" />
-                {model.type}
-              </Badge>
-            )}
-
+            <span className="truncate text-[13.5px] font-medium text-ink max-md:text-[14.5px]">
+              {displayName}
+            </span>
             {testIndicator && (testError || testUpstreamError) ? (
               <HoverCard>
                 <HoverCardTrigger delay={150} render={<span className="inline-flex cursor-help">{testIndicator}</span>} />
@@ -165,73 +148,59 @@ export function ModelItemRow({
               {testUpstreamError}
             </p>
           )}
-
-          {modelDescription && (
-            <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed whitespace-pre-wrap break-words text-ink-3">
-              {modelDescription}
-            </p>
-          )}
         </div>
 
-        {!preview && (
-          isMobile ? (
-            <div className="flex shrink-0 items-center gap-1">
-              {!managed && (
-                <button
-                  type="button"
-                  aria-label={m.common_actions()}
-                  onClick={() => setActionsOpen(true)}
-                  className="-mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-ink-2 outline-none transition-colors select-none active:bg-hover focus-visible:bg-hover"
-                >
-                  <MoreHorizontal size={18} strokeWidth={1.85} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="flex shrink-0 items-center gap-0.5">
-              {!managed && (
-                <>
-                  <IconButton
-                    label={m.models_testModel()}
-                    size="sm"
-                    disabled={remoteDisabled || testLoading || !model.id}
-                    onClick={() => void handleRunTest()}
-                  >
-                    <Zap size={14} strokeWidth={1.75} aria-hidden="true" />
-                  </IconButton>
+        {isMobile ? (
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              aria-label={m.common_actions()}
+              onClick={() => setActionsOpen(true)}
+              className="-mr-2 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-ink-2 outline-none transition-colors select-none active:bg-hover focus-visible:bg-hover"
+            >
+              <MoreHorizontal size={18} strokeWidth={1.85} aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <div className="flex shrink-0 items-center gap-0.5">
+            <IconButton
+              label={m.models_testModel()}
+              size="sm"
+              disabled={remoteDisabled || testLoading}
+              onClick={() => void handleRunTest()}
+            >
+              <Zap size={14} strokeWidth={1.75} aria-hidden="true" />
+            </IconButton>
 
-                  <IconButton
-                    disabled={readOnly}
-                    label={m.common_edit()}
-                    size="sm"
-                    onClick={() => onEdit(model)}
-                  >
-                    <SettingsIcon size={14} aria-hidden="true" />
-                  </IconButton>
+            <IconButton
+              disabled={readOnly}
+              label={m.common_edit()}
+              size="sm"
+              onClick={() => onEdit(model)}
+            >
+              <SettingsIcon size={14} aria-hidden="true" />
+            </IconButton>
 
-                  <ConfirmPopover
-                    title={m.models_deleteModelConfirm()}
-                    confirmLabel={m.common_delete()}
-                    cancelLabel={m.common_cancel()}
-                    destructive
-                    loading={deleteLoading}
-                    onConfirm={() => {
-                      if (model.id) onDelete(model.id)
-                    }}
-                    trigger={
-                      <IconButton disabled={readOnly} label={m.common_delete()} size="sm">
-                        <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                    }
-                  />
-                </>
-              )}
-            </div>
-          )
+            <ConfirmPopover
+              title={m.models_deleteModelConfirm()}
+              confirmLabel={m.common_delete()}
+              cancelLabel={m.common_cancel()}
+              destructive
+              loading={deleteLoading}
+              onConfirm={() => {
+                onDelete(model.id)
+              }}
+              trigger={
+                <IconButton disabled={readOnly} label={m.common_delete()} size="sm">
+                  <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />
+                </IconButton>
+              }
+            />
+          </div>
         )}
       </div>
 
-      {isMobile && !preview && !managed && (
+      {isMobile && (
         <>
           <ActionSheet
             open={actionsOpen}
@@ -242,7 +211,7 @@ export function ModelItemRow({
                 id: 'test',
                 label: m.models_testModel(),
                 icon: <Zap size={18} strokeWidth={1.75} aria-hidden />,
-                disabled: remoteDisabled || testLoading || !model.id,
+                disabled: remoteDisabled || testLoading,
                 onSelect: () => void handleRunTest(),
               },
               {
@@ -274,7 +243,7 @@ export function ModelItemRow({
             loading={deleteLoading}
             onConfirm={() => {
               setDeleteConfirmOpen(false)
-              if (model.id) onDelete(model.id)
+              onDelete(model.id)
             }}
           />
         </>
