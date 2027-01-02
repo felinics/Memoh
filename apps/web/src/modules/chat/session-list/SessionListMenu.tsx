@@ -85,7 +85,7 @@ export function SessionListMenu({
       renderWeb={trigger => (
         <Menu open={open} onOpenChange={setOpen}>
           <Tooltip label={m.v15_sessions_groupAndSort()} disabled={open} render={<MenuTrigger render={trigger} />} />
-          <MenuContent side="bottom" align="start" sideOffset={6} width="w-[min(19rem,var(--available-width))]">
+          <MenuContent side="bottom" align="start" sideOffset={6} width="w-[232px]">
             {[groups, sorting].map(options => {
               const selected = options.find(item => item.checked)
               const label = options[0].submenu

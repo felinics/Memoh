@@ -14,10 +14,10 @@ import {
   prefersReducedMotion,
   useIsMobileViewport,
 } from '@memohai/ui'
-import { ArrowLeft, KeyRound, Mail } from 'lucide-react'
+import { ArrowLeft, KeyRound, Lock, Mail } from 'lucide-react'
 import { onlineManager, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { toast } from 'sonner'
 import {
   INVITE_TOKEN_STORAGE_KEY,
@@ -67,6 +67,7 @@ import { authClient, supportsWebAuthn } from '@/data/v2'
 import { finishSignup, useMagicLinkMutation } from '@/data/account/auth.queries'
 import { AuthBots } from './AuthBots'
 import { useFragmentCredential } from './useFragmentCredential'
+import { StepTransition } from './StepTransition'
 import { SignupConsentDialog } from './SignupConsentDialog'
 
 type LoginStep = 'identifier' | 'password' | 'mfa' | 'notice'
@@ -75,13 +76,6 @@ type NoticeKind = 'pending' | 'closed'
 const TOPBAR_SHOW_DELAY_MS = 1000
 const EXIT_DURATION_MS = 175
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-const FLOW_DEPTH: Readonly<Record<string, number>> = {
-  providers: 0,
-  identifier: 1,
-  code: 2,
-  mfa: 3,
-  notice: 2,
-}
 
 function isValidEmail(value: string): boolean {
   return EMAIL_PATTERN.test(value)
@@ -159,10 +153,10 @@ function OAuthButton({ provider, name, loading, disabled, onSelect }: {
   return (
     <Button
       type="button"
-      variant={provider === 'GOOGLE' ? 'primary' : 'secondary'}
+      variant="secondary"
       disabled={disabled}
       onClick={() => onSelect(provider)}
-      className={cn('w-full gap-2.5', provider === 'GOOGLE' ? 'login-primary-btn' : 'login-oauth-btn')}
+      className="login-oauth-btn w-full gap-2.5"
     >
       {loading ? (
         <Spinner size="sm" className="size-[18px] max-md:size-5" />
@@ -223,7 +217,7 @@ export function LoginPage() {
     },
     enabled: pendingSignup, retry: false, staleTime: 0, gcTime: 0,
   })
-  const documents = pendingSignup ? signup.data?.requiredLegalDocuments : registering ? authConfigQuery.data?.documents : undefined
+  const documents = registering && !pendingSignup ? authConfigQuery.data?.documents : signup.data?.requiredLegalDocuments
   const queryReturnTo = readQueryParam(searchStr, 'return_to')
   const callbackError = readQueryParam(searchStr, 'error')
   const loginCallback = pathname === '/login/mfa' ? 'mfa'
@@ -261,7 +255,6 @@ export function LoginPage() {
   const [cooldown, setCooldown] = useState<{ email: string; deadline: number; seconds: number } | null>(null)
   const codeCooldown = cooldown?.email === identifier.trim() ? cooldown.seconds : 0
   const [oauthLoadingProvider, setOauthLoadingProvider] = useState<string | null>(null)
-  const [leavingCode, setLeavingCode] = useState(false)
   const [completingSignIn, setCompletingSignIn] = useState(false)
   const [topbarVisible, setTopbarVisible] = useState(false)
   const [topbarGrown, setTopbarGrown] = useState(false)
@@ -312,7 +305,7 @@ export function LoginPage() {
   const loginStage = useRouterState({
     select: ({ location: { state } }) => {
       const stage = 'loginStage' in state ? state.loginStage : undefined
-      return stage === 'form' || stage === 'code' ? stage : undefined
+      return stage === 'code' ? stage : undefined
     },
   })
   const verifying = loginStage === 'code' && !!sentTo && sentTo === identifier.trim()
@@ -320,14 +313,10 @@ export function LoginPage() {
     : verifying ? 'code'
     : pathname === '/login/magic' && !pendingSignup ? 'magic'
     : 'identifier'
-  const showMethods = authProvider.supportsOAuth
-    && (oauthProvidersQuery.isPending || oauthProvidersQuery.isError || oauthProviders.length > 0)
-    && step === 'identifier'
-    && (loginStage !== 'form' || !hasIdentifier)
-
-  function pushStage(stage: 'form' | 'code') {
-    router.history.push(router.history.location.href, { loginStage: stage })
-  }
+  const showProviders = authProvider.supportsOAuth
+    && (oauthProvidersQuery.isError || oauthProviders.length > 0)
+  const canSwitchMethod = serverAllowsPassword && serverAllowsEmail
+  const showMethods = step === 'identifier' && (showProviders || canSwitchMethod)
 
   const submitting =
     passwordLogin.isPending
@@ -336,30 +325,14 @@ export function LoginPage() {
     || verifyEmailCode.isPending
     || verifyMfa.isPending
     || googleOneTapLogin.isPending
-    || leavingCode
     || completingSignIn
   const pageLeaving = oauthLoadingProvider !== null || exiting
   const busy = submitting || pageLeaving
   const passwordOpen = step === 'password'
   const consentVisible = pendingSignup || registering
-  const flowKey = showMethods ? 'providers' : passwordOpen ? 'identifier' : step
+  const flowKey = passwordOpen ? 'identifier' : step
   const macTrafficReserve = isMacDesktopHost()
-  const [flowTrack, setFlowTrack] = useState<{ key: string; direction: 'initial' | 'forward' | 'back' }>({
-    key: flowKey,
-    direction: 'initial',
-  })
-  if (flowTrack.key !== flowKey) {
-    const prevDepth = FLOW_DEPTH[flowTrack.key] ?? 1
-    const nextDepth = FLOW_DEPTH[flowKey] ?? 1
-    setFlowTrack({
-      key: flowKey,
-      direction: nextDepth < prevDepth ? 'back' : 'forward',
-    })
-  }
-  const sectionRef = useRef<HTMLElement>(null)
-  const headerRef = useRef<HTMLElement>(null)
-  const botsRef = useRef<HTMLDivElement>(null)
-  const previousSectionTopRef = useRef<number | null>(null)
+  const cornerTop = cn('top-[calc(var(--safe-top,0px)+12px)]', !macTrafficReserve && 'md:top-5')
 
   const googleOneTapEligible =
     isBrowserHost
@@ -368,7 +341,7 @@ export function LoginPage() {
     && !pendingSignup && !registering
     && bootReady
     && !authConfigLoadFailed
-    && showMethods && !invited
+    && step === 'identifier' && !invited
     && oauthProviders.includes('GOOGLE')
     && !pageLeaving
 
@@ -524,10 +497,11 @@ export function LoginPage() {
   }, [passwordOpen, isMobile])
 
   useEffect(() => {
-    if (bootReady && !showMethods && step === 'identifier') {
-      identifierRef.current?.focus({ preventScroll: !isMobile })
+    // On phones the keyboard would cover the other sign-in methods.
+    if (bootReady && step === 'identifier' && !isMobile && !consentVisible) {
+      identifierRef.current?.focus({ preventScroll: true })
     }
-  }, [bootReady, showMethods, step, isMobile])
+  }, [bootReady, step, isMobile, consentVisible])
 
   useEffect(() => {
     mountedRef.current = true
@@ -614,25 +588,6 @@ export function LoginPage() {
     setAuthStep('notice')
   }
 
-  async function finishWithNotice(kind: NoticeKind, signal: AbortSignal) {
-    const section = sectionRef.current
-    if (step === 'code' && section && !prefersReducedMotion()) {
-      setLeavingCode(true)
-      const outgoing = Array.from(section.querySelectorAll('h1, .login-flow'), (element) =>
-        element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90, easing: 'ease-in', fill: 'forwards' }),
-      )
-      await Promise.allSettled(outgoing.map((animation) => animation.finished))
-      setLeavingCode(false)
-      // The keyed title and form must stay transparent until React replaces them.
-      if (signal.aborted) {
-        for (const animation of outgoing) animation.cancel()
-        return
-      }
-    }
-    setCooldown(null)
-    showNotice(kind)
-  }
-
   function handleAuthPayload({ payload, profile }: CredentialLoginResult) {
     setRegistering(false)
     if (payload.signup_required) {
@@ -678,7 +633,8 @@ export function LoginPage() {
       const result = await request(attempt.signal)
       if (attempt.signal.aborted) return
       if (isPendingApprovalPayload(result.payload)) {
-        await finishWithNotice('pending', attempt.signal)
+        setCooldown(null)
+        showNotice('pending')
         return
       }
       setCooldown(null)
@@ -686,8 +642,10 @@ export function LoginPage() {
     } catch (error) {
       if (attempt.signal.aborted) return
       const notice = noticeFromReason(parseApiError(error).code)
-      if (notice) await finishWithNotice(notice, attempt.signal)
-      else onError(error)
+      if (notice) {
+        setCooldown(null)
+        showNotice(notice)
+      } else onError(error)
     } finally {
       signInRequest.current = null
     }
@@ -745,12 +703,12 @@ export function LoginPage() {
     if (busy && !sendEmailCode.isPending) return
     if (sendEmailCode.isPending) sendEmailCode.reset()
     if (pathname === '/login/mfa' || pathname === '/login/magic') router.history.replace('/login')
-    else if (step === 'identifier' || loginStage === 'code') router.history.back()
+    else if (loginStage === 'code') router.history.back()
     if (passwordOpen) identifierRef.current?.focus()
     clearCredentials()
   }
 
-  const canGoBack = step === 'mfa' || (isUnifiedFlow && (step !== 'identifier' || loginStage === 'form'))
+  const canGoBack = step === 'mfa' || (isUnifiedFlow && step !== 'identifier')
   useMobileBackHandler(() => {
     goBack()
     return true
@@ -784,7 +742,7 @@ export function LoginPage() {
       if (seconds) setCooldown({ email: trimmed, deadline: Date.now() + seconds * 1000, seconds })
       if (sendingAgain) return
       setSentTo(trimmed)
-      pushStage('code')
+      router.history.push(router.history.location.href, { loginStage: 'code' })
     }
     if (cooldown?.email === trimmed && cooldown.deadline > Date.now()) {
       showCode()
@@ -928,32 +886,9 @@ export function LoginPage() {
     return ''
   })()
 
-  const trimmedIdentifier = identifier.trim()
-  const stepTwoIdentifierLabel = isPasswordLogin
-    ? !trimmedIdentifier
-      ? m.auth_passwordLogin_identifier()
-      : isValidEmail(trimmedIdentifier)
-        ? m.auth_email()
-        : m.auth_username()
-    : m.auth_email()
   const authConfigErrorDetail = authConfigLoadFailed
     ? formatLocalizedApiError(authConfigQuery.error, m.auth_configLoadFailed(), { m }).message
     : ''
-
-  useLayoutEffect(() => {
-    const section = sectionRef.current
-    const target = flowKey === 'notice' ? botsRef.current : headerRef.current
-    if (!section || !target) return
-    const top = section.offsetTop
-    const previous = previousSectionTopRef.current
-    previousSectionTopRef.current = top
-    if (previous === null || previous === top || prefersReducedMotion()) return
-    const motion = target.animate(
-      [{ transform: `translateY(${previous - top}px)` }, { transform: 'translateY(0)' }],
-      { duration: 280, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' },
-    )
-    return () => motion.cancel()
-  }, [flowKey, headline, subhead, passwordOpen])
 
   const canContinue = isPasswordLogin
     ? identifier.trim().length > 0
@@ -962,46 +897,50 @@ export function LoginPage() {
 
   return (
     <TargetScope prefix="auth.login">
-      {consentVisible && (
-        <SignupConsentDialog
-          documents={documents ?? []}
-          loading={Boolean(documents === undefined && !(pendingSignup && signup.isError))}
-          loadError={Boolean(pendingSignup && signup.isError)}
-          busy={busy}
-          onRetry={() => { void signup.refetch() }}
-          cancel={() => {
-            if (pendingSignup) {
-              return authClient.cancelPendingSignup({}).then(() => {
-                setPendingSignup(false)
-                router.history.replace('/login')
-              }).catch(error => {
-                toastApiError(error, m.auth_registerFailed())
-                throw error
-              })
-            }
-            setRegistering(false)
-          }}
-          accept={() => {
-            const current = documents ?? []
-            const agreements = current.map(({ type, version }) => ({ type, version }))
-            void submitCredential(signal => pendingSignup ? finishSignup(agreements, signal)
-              : passwordLogin.mutateAsync({ identifier, password, signal, agreements, inviteToken }),
-            error => {
-              const reason = parseApiError(error).code
-              if (reason === 'iam.legal_acceptance_required') void (pendingSignup ? signup : authConfigQuery).refetch()
-              if (reason === 'iam.signup_ticket_invalid') {
-                setPendingSignup(false)
-                router.history.replace('/login')
-              }
+      {/* Stays mounted: a dialog that mounts already open skips its entrance animation. */}
+      <SignupConsentDialog
+        open={consentVisible}
+        documents={documents ?? []}
+        loading={Boolean(documents === undefined && !(pendingSignup && signup.isError))}
+        loadError={Boolean(pendingSignup && signup.isError)}
+        busy={busy}
+        onRetry={() => { void signup.refetch() }}
+        cancel={() => {
+          if (pendingSignup) {
+            return authClient.cancelPendingSignup({}).then(() => {
+              setPendingSignup(false)
+              router.history.replace('/login')
+            }).catch(error => {
               toastApiError(error, m.auth_registerFailed())
+              throw error
             })
-          }}
-        />
-      )}
+          }
+          setRegistering(false)
+        }}
+        accept={() => {
+          const current = documents ?? []
+          const agreements = current.map(({ type, version }) => ({ type, version }))
+          void submitCredential(signal => pendingSignup ? finishSignup(agreements, signal)
+            : passwordLogin.mutateAsync({ identifier, password, signal, agreements, inviteToken }),
+          error => {
+            const reason = parseApiError(error).code
+            if (reason === 'iam.legal_acceptance_required') void (pendingSignup ? signup : authConfigQuery).refetch()
+            if (reason === 'iam.signup_ticket_invalid') {
+              setPendingSignup(false)
+              router.history.replace('/login')
+            }
+            toastApiError(error, m.auth_registerFailed())
+          })
+        }}
+      />
       <main
         {...pageTarget}
         className={cn(
-          'login-palette relative flex min-h-full w-full flex-col items-center justify-center bg-surface px-6 max-md:bg-page dark:bg-page pt-[calc(var(--safe-top,0px)+16px)] pb-[calc(var(--safe-bottom,0px)+16px)] md:pt-[calc(var(--safe-top,0px)+54px)] md:pb-[calc(var(--safe-bottom,0px)+56px)]',
+          'login-palette relative flex min-h-full w-full flex-col items-center bg-surface px-6 max-md:bg-page dark:bg-page',
+          // The identifier field stays put while the password opens below it. Other steps sit slightly above center.
+          step === 'identifier' || passwordOpen
+            ? 'pt-[max(calc(var(--safe-top,0px)+54px),calc(50svh-232px))] pb-[calc(var(--safe-bottom,0px)+16px)] md:pb-[calc(var(--safe-bottom,0px)+56px)]'
+            : 'justify-center pt-[calc(var(--safe-top,0px)+16px)] md:pt-[calc(var(--safe-top,0px)+54px)] pb-[calc(var(--safe-bottom,0px)+16px+10svh)] md:pb-[calc(var(--safe-bottom,0px)+56px+10svh)]',
           pageLeaving && 'cursor-not-allowed',
         )}
         aria-busy={pageLeaving || !bootReady}
@@ -1010,10 +949,11 @@ export function LoginPage() {
           <div className="absolute inset-x-0 top-0 z-10 h-[54px] [-webkit-app-region:drag]" />
         )}
 
-        {bootReady && isUnifiedFlow && !authConfigLoadFailed && !showMethods && (step === 'identifier' || step === 'password') && canGoBack && (
+        {passwordOpen && (
           <div
             className={cn(
-              'absolute top-[calc(var(--safe-top,0px)+12px)] z-20 [-webkit-app-region:no-drag] motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+              'absolute z-20 [-webkit-app-region:no-drag] motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+              cornerTop,
               macTrafficReserve ? 'left-20' : 'left-3 md:left-5',
               exiting && 'pointer-events-none opacity-0',
             )}
@@ -1023,7 +963,7 @@ export function LoginPage() {
               variant="ghost"
               size="sm"
               leadingIcon={<ArrowLeft size={15} aria-hidden />}
-              disabled={busy && !sendEmailCode.isPending}
+              disabled={busy}
               onClick={goBack}
             >
               {m.common_back()}
@@ -1033,7 +973,8 @@ export function LoginPage() {
 
         <div
           className={cn(
-            'absolute top-[calc(var(--safe-top,0px)+12px)] right-3 z-20 md:right-5 [-webkit-app-region:no-drag] motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+            'absolute right-3 z-20 md:right-5 [-webkit-app-region:no-drag] motion-safe:transition-opacity motion-safe:duration-[175ms] motion-safe:ease-out',
+            cornerTop,
             exiting && 'pointer-events-none opacity-0',
           )}
         >
@@ -1051,37 +992,30 @@ export function LoginPage() {
           </div>
         )}
 
-        <section
-          ref={sectionRef}
+        <StepTransition
+          step={[flowKey, headline, subhead, showMethods].join()}
+          busy={busy}
           className={cn(
-            'login-scope relative w-full max-w-[340px] will-change-transform motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
-            step === 'notice' && 'login-notice',
+            'login-scope relative w-full max-w-[340px] motion-safe:transition-[opacity,scale] motion-safe:duration-[175ms] motion-safe:ease-out',
             exiting ? 'scale-[0.88] opacity-0' : 'scale-100 opacity-100',
           )}
         >
-          <header ref={headerRef}>
-            <div ref={botsRef} className="mb-[17px]"><AuthBots complete={exiting} /></div>
+          <header>
+            <div className="mb-[17px]"><AuthBots complete={exiting} /></div>
             <h1
               key={headline}
-              className="login-title-enter mb-[25px] dark:mb-[34px] text-center text-[26px] leading-[1.3] font-semibold tracking-[-0.6px] text-ink"
+              data-step-part
+              className="mb-[25px] dark:mb-[34px] text-center text-[26px] leading-[1.3] font-semibold tracking-[-0.6px] text-ink"
             >
               {headline}
             </h1>
-            <div className={cn('login-collapse login-collapse--always', subhead && '-mt-3')} inert={!subhead}>
-              <div>
-                {subhead && (
-                  <p className={cn('mb-5 text-center', step === 'notice' ? 'login-notice-body' : 'text-sm text-ink-2')}>
-                    {subhead}
-                  </p>
-                )}
-              </div>
-            </div>
+            {subhead && (
+              <p key={subhead} data-step-part className={cn('-mt-3 mb-5 text-center', step === 'notice' ? 'login-notice-body' : 'text-sm text-ink-2')}>
+                {subhead}
+              </p>
+            )}
           </header>
-          <div
-            className={cn('login-flow', step !== 'notice' && 'min-h-[164px] dark:min-h-[198px]')}
-            key={flowKey}
-            data-direction={flowTrack.direction}
-          >
+          <div key={flowKey} data-step-part>
             {step === 'magic' && (
               <div className="flex w-full flex-col items-center gap-2.5">
                 {magicToken && (
@@ -1172,91 +1106,16 @@ export function LoginPage() {
 
             {bootReady && isUnifiedFlow && !authConfigLoadFailed && (step === 'identifier' || step === 'password') && (
               <div className="flex w-full flex-col">
-                {showMethods ? (
-                  <div className="flex flex-col gap-2.5">
-                    {oauthProvidersQuery.isError && (
-                      <CalloutBanner
-                        tone="danger"
-                        title={m.auth_providersLoadFailed()}
-                        action={
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            loading={oauthProvidersQuery.isFetching}
-                            onClick={() => void oauthProvidersQuery.refetch()}
-                          >
-                            {m.common_retry()}
-                          </Button>
-                        }
-                      />
-                    )}
-                    {oauthProviders.filter(provider => provider !== 'OIDC').map(provider => (
-                      <OAuthButton
-                        key={provider}
-                        provider={provider}
-                        loading={oauthLoadingProvider === provider}
-                        disabled={busy}
-                        onSelect={handleOAuthLogin}
-                      />
-                    ))}
-                    {hasIdentifier && (
-                      <Button
-                        type="button"
-                        className="login-oauth-btn w-full gap-2.5"
-                        disabled={busy}
-                        onClick={() => {
-                          if (signInRequest.current) return
-                          cancelOneTap.current?.()
-                          pushStage('form')
-                        }}
-                      >
-                        <Mail size={18} />
-                        {isPasswordLogin ? m.auth_passwordLogin_identifier() : m.auth_unified_continueEmail()}
-                      </Button>
-                    )}
-                    {oauthProviders.includes('OIDC') && (
-                      <OAuthButton
-                        provider="OIDC"
-                        name={authConfigQuery.data?.raw.oauthProviderDisplayNames.oidc}
-                        loading={oauthLoadingProvider === 'OIDC'}
-                        disabled={busy}
-                        onSelect={handleOAuthLogin}
-                      />
-                    )}
-                    {!isBrowserHost && oauthLoadingProvider && (
-                      <button type="button" className="login-quiet-btn" onClick={() => setOauthLoadingProvider(null)}>
-                        {m.auth_notice_backToLogin()}
-                      </button>
-                    )}
-                  </div>
-                ) : (
+                {hasIdentifier && (
                   <form
-                    className="flex w-full flex-col pt-1"
+                    className="flex w-full flex-col"
                     onSubmit={(event) => void handleEntrySubmit(event)}
                   >
-                    <div className="flex items-center justify-between gap-2 pb-2">
-                      <label htmlFor="login-identifier" className="text-[13.5px] font-medium text-ink">
-                        {stepTwoIdentifierLabel}
-                      </label>
-                      {step === 'identifier' && serverAllowsPassword && serverAllowsEmail && (
-                        <button
-                          type="button"
-                          className="login-quiet-btn -mt-4 -mb-2 pt-2 text-end"
-                          disabled={busy}
-                          onClick={() => {
-                            setPasswordMode(!isPasswordLogin)
-                            identifierRef.current?.focus({ preventScroll: !isMobile })
-                          }}
-                        >
-                          {isPasswordLogin ? m.auth_unified_useEmailCode() : m.auth_unified_usePassword()}
-                        </button>
-                      )}
-                    </div>
                     <div className="relative w-full">
                       <Input
                         ref={identifierRef}
                         id="login-identifier"
+                        aria-label={isPasswordLogin ? m.auth_passwordLogin_identifier() : m.auth_email()}
                         type={isPasswordLogin ? 'text' : 'email'}
                         pattern={isPasswordLogin ? String.raw`.*\S.*` : undefined}
                         inputMode={isPasswordLogin ? 'text' : 'email'}
@@ -1294,17 +1153,12 @@ export function LoginPage() {
                     {isPasswordLogin && (
                       <div className="login-collapse" inert={!passwordOpen}>
                         <div>
-                          <div className="flex flex-col gap-1.5 pt-3 pb-2.5">
-                            <label
-                              htmlFor="login-password"
-                              className="text-[13.5px] font-medium text-ink"
-                            >
-                              {m.auth_password()}
-                            </label>
+                          <div className="pt-2.5">
                             <SecretInput
                               key={passwordOpen ? 'open' : 'closed'}
                               inputRef={passwordInputRef}
                               id="login-password"
+                              aria-label={m.auth_password()}
                               autoComplete="current-password"
                               enterKeyHint="go"
                               placeholder={m.auth_passwordLogin_passwordPlaceholder()}
@@ -1327,9 +1181,9 @@ export function LoginPage() {
                       disabled={
                         busy || (step === 'identifier' ? !canContinue : !canSubmitPassword)
                       }
-                      className="login-primary-btn mt-6 w-full"
+                      className="login-primary-btn mt-2.5 w-full"
                     >
-                      {isPasswordLogin ? m.auth_continue() : m.auth_unified_sendCode()}
+                      {m.auth_continue()}
                     </Button>
                     {passwordOpen && (authConfigQuery.data?.openSignup || inviteToken) && (
                       <button type="button" className="login-quiet-btn mt-3 w-full" disabled={busy || !canSubmitPassword}
@@ -1337,12 +1191,77 @@ export function LoginPage() {
                     )}
                   </form>
                 )}
+                {showMethods && (
+                  <div data-step-part className="flex flex-col gap-2.5">
+                    {hasIdentifier && (
+                      <div className="mt-5 mb-2.5 flex items-center gap-3 text-[13px] text-ink-3">
+                        <div className="h-px flex-1 bg-line" />
+                        {m.auth_or()}
+                        <div className="h-px flex-1 bg-line" />
+                      </div>
+                    )}
+                    {oauthProvidersQuery.isError && (
+                      <CalloutBanner
+                        tone="danger"
+                        title={m.auth_providersLoadFailed()}
+                        action={
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            loading={oauthProvidersQuery.isFetching}
+                            onClick={() => void oauthProvidersQuery.refetch()}
+                          >
+                            {m.common_retry()}
+                          </Button>
+                        }
+                      />
+                    )}
+                    {oauthProviders.filter(provider => provider !== 'OIDC').map(provider => (
+                      <OAuthButton
+                        key={provider}
+                        provider={provider}
+                        loading={oauthLoadingProvider === provider}
+                        disabled={busy}
+                        onSelect={handleOAuthLogin}
+                      />
+                    ))}
+                    {oauthProviders.includes('OIDC') && (
+                      <OAuthButton
+                        provider="OIDC"
+                        name={authConfigQuery.data?.raw.oauthProviderDisplayNames.oidc}
+                        loading={oauthLoadingProvider === 'OIDC'}
+                        disabled={busy}
+                        onSelect={handleOAuthLogin}
+                      />
+                    )}
+                    {canSwitchMethod && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="login-oauth-btn w-full gap-2.5"
+                        disabled={busy}
+                        onClick={() => {
+                          setPasswordMode(!isPasswordLogin)
+                          identifierRef.current?.focus({ preventScroll: !isMobile })
+                        }}
+                      >
+                        {isPasswordLogin ? <Mail size={18} /> : <Lock size={18} />}
+                        {isPasswordLogin ? m.auth_unified_useEmailCode() : m.auth_unified_usePassword()}
+                      </Button>
+                    )}
+                    {!isBrowserHost && oauthLoadingProvider && (
+                      <button type="button" className="login-quiet-btn" onClick={() => setOauthLoadingProvider(null)}>
+                        {m.auth_notice_backToLogin()}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
             {bootReady && isUnifiedFlow && step === 'code' && (
               <div className="text-center">
-                <p className="mb-5 text-[13px] leading-[18px] break-all text-ink-3">{trimmedIdentifier}</p>
                 <InputOTP
                   ref={codeRef}
                   aria-label={headline}
@@ -1356,14 +1275,17 @@ export function LoginPage() {
                   }}
                   onComplete={(value) => void handleVerifyEmailCode(value)}
                 />
-                <div id="login-code-error" role="alert" className="text-[13px] text-danger not-empty:mt-2">
-                  {invalidCode && m.auth_unified_invalidCode()}
+                <div className="mt-4 min-h-[18px] text-[13px] leading-[18px]">
+                  <div id="login-code-error" role="alert" className="text-danger">
+                    {invalidCode && m.auth_unified_invalidCode()}
+                  </div>
+                  {!invalidCode && <p className="break-all text-ink-3">{identifier.trim()}</p>}
                 </div>
                 <div className="flex items-center justify-between">
                   <button type="button" disabled={busy && !sendEmailCode.isPending} onClick={goBack} className="login-quiet-btn">
                     {m.common_back()}
                   </button>
-                  {(verifyEmailCode.isPending || leavingCode) && <Spinner size="sm" />}
+                  {verifyEmailCode.isPending && <Spinner size="sm" />}
                   <button
                     type="button"
                     disabled={busy || codeCooldown > 0}
@@ -1466,7 +1388,7 @@ export function LoginPage() {
               </div>
             )}
           </div>
-        </section>
+        </StepTransition>
       </main>
     </TargetScope>
   )

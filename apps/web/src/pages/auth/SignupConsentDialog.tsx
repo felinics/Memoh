@@ -41,6 +41,7 @@ export function isSafeLegalDocumentUrl(raw: string | null | undefined): boolean 
 }
 
 export function SignupConsentDialog({
+  open,
   documents,
   loadError,
   busy,
@@ -48,6 +49,7 @@ export function SignupConsentDialog({
   cancel,
   accept,
 }: {
+  open: boolean
   documents: readonly AgreementDocument[]
   loading?: boolean
   loadError?: boolean
@@ -127,7 +129,7 @@ export function SignupConsentDialog({
 
   return (
     <AlertDialog
-      open
+      open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen && !busy && !canceling) void handleDisagree()
       }}

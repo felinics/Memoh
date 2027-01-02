@@ -24,8 +24,10 @@ import {
   useIsMobileViewport,
   touchFeedback,
 } from '@memohai/ui'
+import { useRouter } from '@tanstack/react-router'
 import { Check } from 'lucide-react'
 import { useMessages } from '@/infra/i18n'
+import { openSettingsOverlay } from '@/shared/routing'
 import { useChatPicker } from '@/shared/routing/mobile-layer'
 import {
   displayedEffort,
@@ -217,12 +219,14 @@ export function ModelSelector({
   const isMobile = useIsMobileViewport()
   const hasNoHover = useHasNoHover()
   const { models, activeModel, activeEffort, isLoading } = selection
+  const router = useRouter()
+  const needsModel = models.length === 0 && !isLoading && !selection.isError
   const [menuOpen, setMenuOpen] = useChatPicker('models', isMobile)
   const [searchTerm, setSearchTerm] = useState('')
   const [pinnedModelId, setPinnedModelId] = useState('')
   const [tooltipsEnabled, setTooltipsEnabled] = useState(false)
   const lastPointerTypeRef = useRef('')
-  useImperativeHandle(openMenuRef, () => () => handleOpenChange(true))
+  useImperativeHandle(openMenuRef, () => () => needsModel ? addModel() : handleOpenChange(true))
 
   const activeEffortLabel = activeEffort ? formatReasoningEffortLabel(activeEffort, m) : ''
   const triggerModelName = activeModel?.displayName || m.chat_modelDefault()
@@ -268,6 +272,10 @@ export function ModelSelector({
           ? Array.from(new Set(models.map((item) => item.providerName).filter(Boolean)))
           : [],
       })
+
+  function addModel() {
+    openSettingsOverlay(router, 'providers')
+  }
 
   function handleOpenChange(nextOpen: boolean) {
     setMenuOpen(nextOpen)
@@ -432,6 +440,14 @@ export function ModelSelector({
       }}
     />
   )
+
+  if (needsModel) {
+    return (
+      <button {...touchFeedback} type="button" disabled={disabled} className={toolbarSelectClass()} onClick={addModel}>
+        {m.models_addModel()}
+      </button>
+    )
+  }
 
   if (isMobile) {
     const activeEffortChoices = activeModel ? getModelEffortChoices(activeModel) : []

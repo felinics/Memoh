@@ -64,67 +64,27 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .login-collapse--always {
-    transition:
-      grid-template-rows 280ms cubic-bezier(0.32, 0.72, 0, 1),
-      opacity 200ms ease-out;
+  /* Overlaps StepTransition's fade-out, so the block never goes blank. */
+  .login-scope [data-step-part] {
+    animation: login-enter 80ms ease;
   }
+}
 
-  .login-collapse--always[inert] {
-    opacity: 0;
-  }
+/* A quick request goes straight to the next step without flashing its busy state. */
+.login-scope[data-busy] :disabled {
+  transition: opacity 120ms ease-out 150ms, background-color 120ms ease-out 150ms, color 120ms ease-out 150ms;
+}
 
-  .login-title-enter {
-    animation: login-title-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
+.login-scope [data-loading] > span:first-child {
+  animation: login-wait 1ms 150ms backwards;
+}
 
-  .login-flow {
-    animation: login-enter 140ms ease-out;
-  }
-
-  .login-flow[data-direction='forward'] {
-    animation: login-step-forward 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .login-flow[data-direction='back'] {
-    animation: login-step-back 260ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .login-notice .login-collapse {
-    transition: none;
-  }
-
-  /* The bots move independently. Fade the message at its final size and position. */
-  .login-notice .login-title-enter,
-  .login-notice .login-collapse,
-  .login-notice .login-flow {
-    animation: login-enter 160ms ease-out 50ms backwards;
-  }
+@keyframes login-wait {
+  from { display: none; }
 }
 
 @keyframes login-enter {
   from { opacity: 0; }
-}
-
-@keyframes login-title-enter {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
-  }
-}
-
-@keyframes login-step-forward {
-  from {
-    opacity: 0;
-    transform: translateY(14px);
-  }
-}
-
-@keyframes login-step-back {
-  from {
-    opacity: 0;
-    transform: translateY(-14px);
-  }
 }
 
 .login-scope :is(.login-primary-btn, .login-oauth-btn) {
@@ -134,7 +94,15 @@
   line-height: 20px;
 }
 
-.login-scope :is(.login-oauth-btn, [data-slot="input-otp-slot"]) {
+.login-scope .login-oauth-btn {
+  --secondary-btn-bg: var(--control);
+  --secondary-btn-hover: color-mix(in srgb, var(--control) 94%, var(--tone));
+  --secondary-btn-active: color-mix(in srgb, var(--control) 88%, var(--tone));
+  --secondary-btn-border: var(--login-edge);
+  --secondary-btn-border-hover: var(--login-edge);
+}
+
+.login-scope [data-slot="input-otp-slot"] {
   background: var(--control);
   border: 1px solid var(--login-edge);
   box-shadow: none;
@@ -150,17 +118,14 @@
   caret-color: var(--ink);
 }
 
+/* Chrome previews a suggestion in its own control font, which the field cannot override. */
+.login-scope input:-webkit-autofill::first-line {
+  font-family: var(--ui-font-sans);
+  font-size: 14px;
+}
+
 :root:not(.dark) .login-scope .login-oauth-btn {
   --login-edge: var(--control-border);
-}
-
-:root:not(.dark) .login-scope .login-oauth-btn:not(:disabled):hover {
-  background: var(--hover-soft);
-}
-
-.dark .login-scope .login-oauth-btn:not(:disabled):hover,
-.login-scope .login-primary-btn:not(:disabled):hover {
-  opacity: 0.8;
 }
 
 .login-scope .login-quiet-btn {
