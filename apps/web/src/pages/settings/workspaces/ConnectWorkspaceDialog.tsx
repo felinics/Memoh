@@ -103,7 +103,6 @@ function SetupCommands({ enrollment: e }: { enrollment: Enrollment }) {
   const m = useMessages()
   const { locale } = useLocale()
   const [platform, setPlatform] = useState<ConnectPlatform>('posix')
-  const [manual, setManual] = useState(false)
   const { issued, copyEligible, copiedKind, busy } = e
   if (!issued) return null
   const command = issued[platform]
@@ -131,13 +130,10 @@ function SetupCommands({ enrollment: e }: { enrollment: Enrollment }) {
               onClick={() => void e.copyEnrollment('setup-command', platform)}>
               {copiedKind === 'setup-command' ? m.common_copied() : m.workspaces_connectCopyWithCode()}
             </Button>
-            <Button size="sm" variant="ghost" aria-expanded={manual} onClick={() => setManual(!manual)}>
-              {m.workspaces_connectManualSetup()}
-            </Button>
           </div>
         </>
       ) : <CalloutBanner tone="warning" description={m.workspaces_connectWindowsManualRequired()} />}
-      {(!command.supportsSetupPipe || manual) && (
+      {!command.supportsSetupPipe && (
         <>
           <h4>{m.workspaces_connectStep1Title()}</h4>
           <p>{m.workspaces_connectStep1Hint()}</p>

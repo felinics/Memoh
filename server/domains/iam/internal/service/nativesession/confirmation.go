@@ -44,16 +44,25 @@ func (s *Service) ReapExpiredPendingConfirmations(ctx context.Context, limit int
 	if limit <= 0 {
 		return nil
 	}
-	if s.systemReader == nil {
-		return shared.NotConfigured("native confirmation system reader")
-	}
 	var rows []store.ExpiredConfirmation
-	if err := s.systemReader.WithinSystemRead(ctx, func(ctx context.Context, r db.GlobalReader) error {
+	scan := func(ctx context.Context, r db.GlobalReader) error {
 		var err error
 		rows, err = s.store.ListExpiredConfirmations(ctx, r)
 		return err
-	}); err != nil {
-		return err
+	}
+	var scanErr error
+	switch {
+	case s.systemReader != nil:
+		scanErr = s.systemReader.WithinSystemRead(ctx, scan)
+	case s.sessions != nil:
+		// iam_native_session_pending_confirmations is a global non-RLS IAM table already
+		// readable by role_app_tenant on split business API hosts where SystemReader is nil.
+		scanErr = s.sessions.WithinGlobalRead(ctx, scan)
+	default:
+		return shared.NotConfigured("native confirmation system reader")
+	}
+	if scanErr != nil {
+		return scanErr
 	}
 	var failures []error
 	for _, row := range rows[:min(len(rows), limit)] {

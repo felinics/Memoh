@@ -2,13 +2,22 @@ package bootstrap_test
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json/jsontext"
 	"errors"
+	"net"
+	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"uuid"
 
 	"connectrpc.com/connect/v2"
@@ -17,6 +26,7 @@ import (
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	sitev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
@@ -24,9 +34,11 @@ import (
 	notifpub "github.com/felinics/memoh/v2/server/domains/notifications/public"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	workspacepub "github.com/felinics/memoh/v2/server/domains/workspace/public"
+	workspacespi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
+	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/crypto"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -848,6 +860,262 @@ func TestCliCatalogScheduleFormsSurfacesAndDynamicMCPPrecedence(t *testing.T) {
 		}
 		if !strings.Contains(joined, "--help") {
 			t.Errorf("non-callable MCP entry %v missing inspection form: %q", entry.Path, joined)
+		}
+	}
+}
+
+func newTestForwardingLeaf(t *testing.T) (uuid.UUID, tls.Certificate) {
+	t.Helper()
+	id := uuid.NewV7()
+	name := id.String() + ".workspace.internal"
+	pub, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate ed25519 key: %v", err)
+	}
+	leaf := &x509.Certificate{
+		Subject:     pkix.Name{CommonName: name},
+		DNSNames:    []string{name},
+		NotBefore:   time.Now().Add(-time.Minute),
+		NotAfter:    time.Now().Add(time.Hour),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, pub, key)
+	if err != nil {
+		t.Fatalf("create forwarding leaf: %v", err)
+	}
+	return id, tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+func TestCliCatalogSplitBusinessAPITrustedConnectorRoutingAndFailClosed(t *testing.T) {
+	t.Parallel()
+
+	cfg := bootstrap.DefaultAPIConfig()
+	cfg.Env = "test"
+	cfg.IAM.Tenancy.Mode = iampub.TenancyModeMulti
+	cfg.InternalRPC.Enabled = true
+	cfg.InternalRPC.SharedSecret = config.NewSecret("split-catalog-internal-secret-minimum-32-chars")
+	cfg.Security.SecretKey = config.NewSecret("split-catalog-master-secret-minimum-32-chars")
+
+	apiNodeID, apiLeaf := newTestForwardingLeaf(t)
+	connNodeID, connLeaf := newTestForwardingLeaf(t)
+	forwarding := &workspacespi.Forwarding{
+		Node:     apiNodeID,
+		Identity: apiLeaf,
+		Peers: map[uuid.UUID]workspacespi.ForwardPeer{
+			connNodeID: {
+				Address:     netip.MustParseAddrPort("127.0.0.1:19093"),
+				Certificate: connLeaf.Certificate[0],
+			},
+		},
+	}
+
+	bizAsm, err := bootstrap.AssembleWithExtension(cfg, bootstrap.InfraDeps{}, bootstrap.Extension{
+		Role: app.RoleBusinessAPI,
+	})
+	if err != nil {
+		t.Fatalf("AssembleWithExtension(RoleBusinessAPI): %v", err)
+	}
+	t.Cleanup(func() { _ = bizAsm.Close() })
+
+	mcpStub := &catalogMCPStub{
+		servers: []mcppub.Server{{
+			ID:         mcppub.NewServerID(),
+			Name:       "github",
+			OwnerScope: mcppub.OwnerScopeTenant,
+			Transport:  mcppub.TransportStreamableHTTP,
+			Enabled:    true,
+			Status:     mcppub.ServerStatusHealthy,
+		}},
+	}
+	splitResolver, err := bootstrap.NewSplitCliCatalogResolverForTest(
+		bizAsm.PublicRegistrar,
+		bootstrap.Extension{Role: app.RoleBusinessAPI, WorkspaceForwarding: forwarding},
+		true,
+		true,
+		bizAsm.Container.SiteFeatures(),
+		mcpStub,
+	)
+	if err != nil {
+		t.Fatalf("NewSplitCliCatalogResolverForTest: %v", err)
+	}
+
+	// Partition invariant: RoleBusinessAPI MUST NEVER mount connector procedures on PublicRegistrar or PublicRouter.
+	for _, proc := range []string{
+		workspacev1connect.ProcessControlServiceSpawnProcessProcedure,
+		workspacev1connect.ProcessControlServiceGetProcessProcedure,
+		workspacev1connect.ProcessControlServiceReadOutputProcedure,
+		workspacev1connect.ProcessControlServiceSendInputProcedure,
+		workspacev1connect.ProcessControlServiceKillProcessProcedure,
+		agentsessionv1connect.McpServiceListMcpServersProcedure,
+		agentsessionv1connect.McpServiceCallMcpToolProcedure,
+	} {
+		if _, ok := bizAsm.PublicRegistrar.RuleForProcedure(proc); ok {
+			t.Fatalf("RoleBusinessAPI PublicRegistrar unexpectedly mounted connector procedure %s", proc)
+		}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, proc, nil)
+		if bizAsm.PublicRouter.HasRoute(req) {
+			t.Fatalf("RoleBusinessAPI PublicRouter unexpectedly mounted connector route %s", proc)
+		}
+	}
+
+	ownerCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        uuid.NewV7(),
+		TenantID:       uuid.NewV7(),
+		Permissions: []authctx.Permission{
+			iampub.PermTenantRead,
+			sessionpub.PermChatUse,
+			sessionpub.PermProvidersRead,
+			sessionpub.PermProvidersWrite,
+			workspacepub.PermUse,
+			workspacepub.PermManage,
+		},
+	})
+	ownerResp, err := splitResolver(ownerCtx, sitepub.CliCatalogRequest{
+		ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+	})
+	if err != nil {
+		t.Fatalf("owner split GetCliCatalog failed: %v", err)
+	}
+	ownerPaths := publicCatalogEntryPaths(ownerResp.Entries)
+	allConnectorCmds := []string{
+		"script spawn", "script details", "script read", "script write", "script kill",
+		"mcp list", "mcp status", "mcp add", "mcp remove", "mcp enable", "mcp disable", "mcp reconnect", "mcp transfer-scope",
+		"tool list", "tool help", "tool inspect", "tool call",
+	}
+	for _, want := range allConnectorCmds {
+		if !slices.Contains(ownerPaths, want) {
+			t.Errorf("owner split RoleBusinessAPI catalog missing connector command %q", want)
+		}
+	}
+	if !slices.Contains(ownerPaths, "tool github") {
+		t.Errorf("owner split RoleBusinessAPI catalog missing dynamic MCP server entry %q", "tool github")
+	}
+
+	// Category 3 permission boundary: MEMBER without providers:write sees personal MCP/script/tool commands,
+	// but MUST NOT see mcp transfer-scope.
+	memberCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialSession,
+		ActorID:        uuid.NewV7(),
+		TenantID:       uuid.NewV7(),
+		Permissions: []authctx.Permission{
+			iampub.PermTenantRead,
+			sessionpub.PermChatUse,
+			workspacepub.PermUse,
+		},
+	})
+	memberResp, err := splitResolver(memberCtx, sitepub.CliCatalogRequest{
+		ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+	})
+	if err != nil {
+		t.Fatalf("member split GetCliCatalog failed: %v", err)
+	}
+	memberPaths := publicCatalogEntryPaths(memberResp.Entries)
+	for _, want := range []string{
+		"script spawn", "script details", "script read", "script write", "script kill",
+		"mcp list", "mcp status", "mcp add", "mcp remove", "mcp enable", "mcp disable", "mcp reconnect",
+		"tool list", "tool help", "tool inspect", "tool call",
+	} {
+		if !slices.Contains(memberPaths, want) {
+			t.Errorf("member split RoleBusinessAPI catalog missing authorized command %q", want)
+		}
+	}
+	if slices.Contains(memberPaths, "mcp transfer-scope") {
+		t.Error("member without providers:write unexpectedly saw mcp transfer-scope")
+	}
+
+	// Narrow PAT without workspace:use must NOT see ProcessControlService script commands;
+	// narrow PAT without agentsession:chat:use must NOT see mcp or tool commands.
+	noWsCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialPAT,
+		ActorID:        uuid.NewV7(),
+		TenantID:       uuid.NewV7(),
+		Permissions:    []authctx.Permission{iampub.PermTenantRead, sessionpub.PermChatUse},
+	})
+	noWsResp, err := splitResolver(noWsCtx, sitepub.CliCatalogRequest{
+		ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+	})
+	if err != nil {
+		t.Fatalf("no-workspace PAT GetCliCatalog failed: %v", err)
+	}
+	noWsPaths := publicCatalogEntryPaths(noWsResp.Entries)
+	for _, forbidden := range []string{"script spawn", "script details", "script read", "script write", "script kill"} {
+		if slices.Contains(noWsPaths, forbidden) {
+			t.Errorf("PAT without workspace:use unexpectedly saw %q", forbidden)
+		}
+	}
+	if !slices.Contains(noWsPaths, "mcp list") || !slices.Contains(noWsPaths, "tool list") {
+		t.Errorf("PAT with agentsession:chat:use missing mcp/tool entries")
+	}
+
+	noChatCtx := authctx.WithContext(t.Context(), authctx.AuthContext{
+		Plane:          authctx.PlaneCustomer,
+		CredentialKind: authctx.CredentialPAT,
+		ActorID:        uuid.NewV7(),
+		TenantID:       uuid.NewV7(),
+		Permissions:    []authctx.Permission{iampub.PermTenantRead, workspacepub.PermUse},
+	})
+	noChatResp, err := splitResolver(noChatCtx, sitepub.CliCatalogRequest{
+		ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+	})
+	if err != nil {
+		t.Fatalf("no-chat PAT GetCliCatalog failed: %v", err)
+	}
+	noChatPaths := publicCatalogEntryPaths(noChatResp.Entries)
+	for _, forbidden := range []string{"mcp list", "mcp status", "tool list", "tool call"} {
+		if slices.Contains(noChatPaths, forbidden) {
+			t.Errorf("PAT without agentsession:chat:use unexpectedly saw %q", forbidden)
+		}
+	}
+	if !slices.Contains(noChatPaths, "script spawn") {
+		t.Errorf("PAT with workspace:use missing script spawn")
+	}
+
+	// Fail-closed invariants: no forwarding, empty peers, missing cert/addr, or unexpected inbound listener
+	// MUST omit all 17 connector-hosted commands and dynamic MCP entries.
+	dummyLn, lnErr := (&net.ListenConfig{}).Listen(t.Context(), "tcp4", "127.0.0.1:0")
+	if lnErr != nil {
+		t.Fatalf("listen dummy: %v", lnErr)
+	}
+	t.Cleanup(func() { _ = dummyLn.Close() })
+	for _, tc := range []struct {
+		name string
+		ext  bootstrap.Extension
+	}{
+		{name: "nil_forwarding", ext: bootstrap.Extension{Role: app.RoleBusinessAPI}},
+		{name: "empty_peers", ext: bootstrap.Extension{Role: app.RoleBusinessAPI, WorkspaceForwarding: &workspacespi.Forwarding{}}},
+		{name: "missing_cert", ext: bootstrap.Extension{Role: app.RoleBusinessAPI, WorkspaceForwarding: &workspacespi.Forwarding{
+			Peers: map[uuid.UUID]workspacespi.ForwardPeer{connNodeID: {Address: netip.MustParseAddrPort("127.0.0.1:19093")}},
+		}}},
+		{name: "invalid_addr", ext: bootstrap.Extension{Role: app.RoleBusinessAPI, WorkspaceForwarding: &workspacespi.Forwarding{
+			Peers: map[uuid.UUID]workspacespi.ForwardPeer{connNodeID: {Certificate: connLeaf.Certificate[0]}},
+		}}},
+		{name: "unexpected_listener", ext: bootstrap.Extension{Role: app.RoleBusinessAPI, WorkspaceForwarding: &workspacespi.Forwarding{
+			Listener: dummyLn,
+			Peers:    forwarding.Peers,
+		}}},
+	} {
+		noConnResolver, resErr := bootstrap.NewSplitCliCatalogResolverForTest(
+			bizAsm.PublicRegistrar, tc.ext, true, true, bizAsm.Container.SiteFeatures(), mcpStub,
+		)
+		if resErr != nil {
+			t.Fatalf("NewSplitCliCatalogResolverForTest(%s): %v", tc.name, resErr)
+		}
+		noConnResp, callErr := noConnResolver(ownerCtx, sitepub.CliCatalogRequest{
+			ClientSurfaces: []string{"customer_cli", "customer_cli_v2"},
+		})
+		if callErr != nil {
+			t.Fatalf("%s GetCliCatalog failed: %v", tc.name, callErr)
+		}
+		noConnPaths := publicCatalogEntryPaths(noConnResp.Entries)
+		for _, forbidden := range append(slices.Clone(allConnectorCmds), "tool github") {
+			if slices.Contains(noConnPaths, forbidden) {
+				t.Errorf("%s fail-closed RoleBusinessAPI leaked %q", tc.name, forbidden)
+			}
 		}
 	}
 }

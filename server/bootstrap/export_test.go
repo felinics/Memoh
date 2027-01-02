@@ -70,3 +70,20 @@ func NewCliCatalogResolverWithRuleOverridesForTest(
 ) func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error) {
 	return buildSiteCliCatalogResolver(ruleOverrideLookup{base: publicReg, overrides: overrides}, features, mcpSvc)
 }
+
+// NewSplitCliCatalogResolverForTest builds the production CLI catalog resolver using the exact
+// split RoleBusinessAPI connector rule lookup logic for offline unit testing without PostgreSQL/Redis.
+func NewSplitCliCatalogResolverForTest(
+	publicReg *rpckit.ServiceRegistrar,
+	ext Extension,
+	hasWorkspace bool,
+	hasAgentSession bool,
+	features []string,
+	mcpSvc mcppub.Service,
+) (func(context.Context, sitepub.CliCatalogRequest) (sitepub.CliCatalogResponse, error), error) {
+	rules, err := buildConnectorCatalogRuleLookup(publicReg, ext, hasWorkspace, hasAgentSession)
+	if err != nil {
+		return nil, err
+	}
+	return buildSiteCliCatalogResolver(rules, features, mcpSvc), nil
+}

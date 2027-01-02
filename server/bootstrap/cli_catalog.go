@@ -9,16 +9,21 @@ import (
 	"strings"
 	"uuid"
 
+	"google.golang.org/protobuf/reflect/protoreflect"
+
+	agentsessionv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/agentsession/v1/agentsessionv1connect"
 	commonv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/common/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/iam/v1/iamv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/llmrequests/v1/llmrequestsv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/notifications/v1/notificationsv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/site/v1/sitev1connect"
+	workspacev1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/v1/workspacev1connect"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	mcppub "github.com/felinics/memoh/v2/server/domains/agentsession/public/mcp"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
+	"github.com/felinics/memoh/v2/server/kernel/app"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
 	"github.com/felinics/memoh/v2/server/kernel/authctx"
 	"github.com/felinics/memoh/v2/server/kernel/rpckit"
@@ -1207,6 +1212,11 @@ type procedureRuleLookup interface {
 	RuleForProcedure(procedure string) (rpckit.MethodRule, bool)
 }
 
+type delegatedProcedureRuleLookup struct {
+	primary   procedureRuleLookup
+	delegated map[string]rpckit.MethodRule
+}
+
 type cliCatalogDeps struct {
 	publicReg procedureRuleLookup
 	features  []string
@@ -1228,10 +1238,12 @@ type cliCommandSpec struct {
 	v2Only            bool
 }
 
-// cliCatalogResolver projects only procedures registered on publicReg and authorized for the caller.
-// On split RoleBusinessAPI hosts where connector-hosted customer procedures (such as ProcessControlService
-// and McpService) are not mounted and no trusted connector routing signal is present, this resolver stays
-// fail-closed and omits unmounted procedures instead of fabricating routes.
+// cliCatalogResolver projects only procedures reachable via publicReg (plus connector-hosted customer
+// procedures when a split RoleBusinessAPI host carries a validated outbound mTLS connector forwarding
+// inventory) and authorized for the caller.
+// On split RoleBusinessAPI hosts without trusted connector forwarding peers, connector-hosted customer
+// procedures (ProcessControlService and McpService) remain omitted fail-closed instead of fabricating
+// routes.
 type cliCatalogResolver struct {
 	publicReg procedureRuleLookup
 	features  map[string]struct{}
@@ -1409,6 +1421,59 @@ func (r *cliCatalogResolver) resolveTargetedMCPEntries(
 		return nil, err
 	}
 	return buildTargetedMCPCatalogEntries(detail, prefix, canCall), nil
+}
+
+func (l delegatedProcedureRuleLookup) RuleForProcedure(procedure string) (rpckit.MethodRule, bool) {
+	if l.primary != nil {
+		if rule, ok := l.primary.RuleForProcedure(procedure); ok {
+			return rule, true
+		}
+	}
+	rule, ok := l.delegated[procedure]
+	return rule, ok
+}
+
+// hasTrustedConnectorRouting reports whether a split RoleBusinessAPI host carries a validated
+// outbound-only mTLS forwarding inventory targeting at least one pinned client-connector holder.
+func hasTrustedConnectorRouting(ext Extension) bool {
+	if ext.Role != app.RoleBusinessAPI || ext.WorkspaceForwarding == nil || ext.WorkspaceForwarding.Listener != nil {
+		return false
+	}
+	for _, peer := range ext.WorkspaceForwarding.Peers {
+		if peer.Address.IsValid() && len(peer.Certificate) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// buildConnectorCatalogRuleLookup keeps publicReg untouched (no connector routes are mounted on
+// RoleBusinessAPI) while projecting proto-validated customer rules for connector-hosted services
+// when and only when the split business host has a trusted connector forwarding inventory.
+func buildConnectorCatalogRuleLookup(
+	publicReg procedureRuleLookup,
+	ext Extension,
+	hasWorkspace bool,
+	hasAgentSession bool,
+) (procedureRuleLookup, error) {
+	if !hasTrustedConnectorRouting(ext) {
+		return publicReg, nil
+	}
+	var descriptors []protoreflect.ServiceDescriptor
+	if hasWorkspace {
+		descriptors = append(descriptors, workspacev1.File_memoh_workspace_v1_process_proto.Services().ByName("ProcessControlService"))
+	}
+	if hasAgentSession {
+		descriptors = append(descriptors, agentsessionv1.File_memoh_agentsession_v1_mcp_proto.Services().ByName("McpService"))
+	}
+	if len(descriptors) == 0 {
+		return publicReg, nil
+	}
+	delegated, err := rpckit.ExtractServiceRules(commonv1.Plane_PLANE_CUSTOMER, descriptors...)
+	if err != nil {
+		return nil, fmt.Errorf("bootstrap: extract connector CLI catalog rules: %w", err)
+	}
+	return delegatedProcedureRuleLookup{primary: publicReg, delegated: delegated}, nil
 }
 
 func buildSiteCliCatalogResolver(

@@ -777,6 +777,9 @@ func hintOf(err error) string {
 	if e, ok := errors.AsType[*clikit.ConfigError](err); ok {
 		return e.Hint
 	}
+	if e, ok := errors.AsType[*clikit.ExitError](err); ok && e.Hint != "" {
+		return e.Hint
+	}
 	return ""
 }
 

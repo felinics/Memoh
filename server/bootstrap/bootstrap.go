@@ -256,24 +256,43 @@ func AssembleWithExtension(cfg APIConfig, deps InfraDeps, ext Extension) (*Assem
 		if err := asm.mountConnector(resolvedCfg, ext.WorkspaceOperationsServer, deps); err != nil {
 			return nil, errors.Join(err, asm.Close())
 		}
-	} else {
-		// Only a host offering registration and login needs a primary method.
-		if err := configurePublicAuth(core.iam, planes.publicReg, overlay.Captcha); err != nil {
-			return nil, errors.Join(err, asm.Close())
-		}
-		asm.Site = buildSiteModule(resolvedCfg, core.iam, core.agentSession, core.localeMatcher,
-			core.container, overlay, deps.Pool != nil, deps.MeterProvider, planes.publicReg)
-		core.container.Add(asm.Site)
-		mountAssemblyPlanes(resolvedCfg, deps, core.container, core.topoSubscribers, planes)
-		if ext.Role == app.RoleBusinessAPI {
-			return asm, nil
-		}
-		asm.WorkspaceOperations = asm.Workspace.WorkspaceOperations(asm.AgentSession)
+	} else if err := mountPublicHost(asm, resolvedCfg, core, planes, overlay, deps, ext); err != nil {
+		return nil, errors.Join(err, asm.Close())
+	}
+	if ext.Role == app.RoleBusinessAPI {
+		return asm, nil
 	}
 	if err := asm.startWorkspace(resolvedCfg.InternalRPC, deps); err != nil {
 		return nil, errors.Join(err, asm.Close())
 	}
 	return asm, nil
+}
+
+func mountPublicHost(
+	a *Assembly,
+	cfg APIConfig,
+	core coreAssembly,
+	planes assemblyPlanes,
+	overlay Overlay,
+	deps InfraDeps,
+	ext Extension,
+) error {
+	// Only a host offering registration and login needs a primary method.
+	if err := configurePublicAuth(core.iam, planes.publicReg, overlay.Captcha); err != nil {
+		return err
+	}
+	catalogRules, err := buildConnectorCatalogRuleLookup(planes.publicReg, ext, core.workspace != nil, core.agentSession != nil)
+	if err != nil {
+		return err
+	}
+	a.Site = buildSiteModule(cfg, core.iam, core.agentSession, core.localeMatcher,
+		core.container, overlay, deps.Pool != nil, deps.MeterProvider, planes.publicReg, catalogRules)
+	core.container.Add(a.Site)
+	mountAssemblyPlanes(cfg, deps, core.container, core.topoSubscribers, planes)
+	if ext.Role == app.RoleCombined {
+		a.WorkspaceOperations = a.Workspace.WorkspaceOperations(a.AgentSession)
+	}
+	return nil
 }
 
 // AssembleWorkers builds the unified River worker registry and closable module container for worker entrypoints

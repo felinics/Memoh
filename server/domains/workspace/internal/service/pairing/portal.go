@@ -308,11 +308,11 @@ func (s *Service) ReapExpiredPortalApprovals(ctx context.Context, limit int) err
 	if limit <= 0 {
 		return nil
 	}
-	if s.systemReader == nil || s.Base == nil || s.Store == nil {
+	if s.crossRead == nil || s.Base == nil || s.Store == nil {
 		return errors.New("portal approval reaper is not configured")
 	}
 	var keys []store.PortalKey
-	err := s.systemReader.WithinSystemRead(ctx, func(c context.Context, r db.GlobalReader) error {
+	err := s.crossRead.WithinCrossTenantRead(ctx, func(c context.Context, r db.GlobalReader) error {
 		var listErr error
 		keys, listErr = s.Store.ListExpiredPortalApprovals(c, r, min(limit, 50))
 		return listErr

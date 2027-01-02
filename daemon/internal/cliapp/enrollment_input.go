@@ -1,6 +1,7 @@
 package cliapp
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -21,14 +22,18 @@ var (
 // terminal, or from a single-shot pipe. Regular files, /dev/null, and other
 // stdin types are rejected without prompting or visible fallback.
 func readEnrollmentInput(stdin *os.File, stderr io.Writer) (string, error) {
+	return readEnrollmentInputContext(context.Background(), stdin, stderr)
+}
+
+func readEnrollmentInputContext(ctx context.Context, stdin *os.File, stderr io.Writer) (string, error) {
 	if stdin == nil {
-		return "", clikit.ConfigWithHint("standard input is unavailable", setupHint)
+		return "", clikit.ConfigWithHint("standard input is unavailable; the code was not used", setupHint)
 	}
 	fd := int(stdin.Fd())
 	if isTerminalFunc(fd) {
 		return readHiddenEnrollment(fd, stderr)
 	}
-	return readTokenPipe(stdin)
+	return readTokenPipeContext(ctx, stdin)
 }
 
 func readHiddenEnrollment(fd int, stderr io.Writer) (string, error) {

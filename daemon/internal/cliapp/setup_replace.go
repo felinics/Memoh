@@ -380,10 +380,9 @@ func (i *installation) runFreshSetup(
 	} else if err = i.manage(plan, ctx, i.launcher, io.Discard); err != nil {
 		return i, setupMachineOutcome{}, clikit.ConfigWithHint(err.Error(), codeUnusedSvcHint)
 	}
-	raw, readErr := readEnrollmentInput(stdin, diagnostics)
-	code, parseErr := parseEnrollmentCode(raw)
-	if readErr != nil || parseErr != nil {
-		return i, setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+	code, err := readAndParseEnrollment(ctx, stdin, diagnostics)
+	if err != nil {
+		return i, setupMachineOutcome{}, err
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return i, setupMachineOutcome{}, mapSetupContextError(ctxErr)
@@ -894,24 +893,49 @@ func (i *installation) executeReplacementSetup(
 	if err != nil {
 		return nil, setupMachineOutcome{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return reopened, setupMachineOutcome{}, mapSetupContextError(err)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return reopened, setupMachineOutcome{}, mapSetupContextError(ctxErr)
 	}
-	if err := reopened.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); err != nil {
+	if preErr := reopened.preflightReplacement(ctx, insp.requestedMode, insp.priorSnap, plan); preErr != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return reopened, setupMachineOutcome{}, mapSetupContextError(ctxErr)
 		}
-		return reopened, setupMachineOutcome{}, err
+		return reopened, setupMachineOutcome{}, preErr
 	}
-	raw, readErr := readEnrollmentInput(stdin, diagnostics)
-	code, parseErr := parseEnrollmentCode(raw)
-	if readErr != nil || parseErr != nil {
-		return reopened, setupMachineOutcome{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+	code, err := readAndParseEnrollment(ctx, stdin, diagnostics)
+	if err != nil {
+		return reopened, setupMachineOutcome{}, err
 	}
 	if err := reopened.verifyNoSetupDrift(ctx, insp, p.foreground, nil); err != nil {
 		return reopened, setupMachineOutcome{}, err
 	}
 	return reopened.authorizeAndEnroll(ctx, insp, p, targetReg, plan, code, card, out, diagnostics)
+}
+
+func readAndParseEnrollment(ctx context.Context, stdin *os.File, diagnostics io.Writer) (enrollmentCode, error) {
+	raw, readErr := readEnrollmentInputContext(ctx, stdin, diagnostics)
+	if ctxErr := ctx.Err(); errors.Is(ctxErr, context.Canceled) {
+		return enrollmentCode{}, &clikit.ExitError{
+			Code: exitCodeInterrupted,
+			Err:  fmt.Errorf("enrollment canceled; the code was not used: %w", context.Canceled),
+			Hint: setupHint,
+		}
+	}
+	if readErr != nil {
+		if errors.Is(readErr, context.Canceled) {
+			return enrollmentCode{}, &clikit.ExitError{
+				Code: exitCodeInterrupted,
+				Err:  fmt.Errorf("enrollment canceled; the code was not used: %w", context.Canceled),
+				Hint: setupHint,
+			}
+		}
+		return enrollmentCode{}, readErr
+	}
+	code, parseErr := parseEnrollmentCode(raw)
+	if parseErr != nil {
+		return enrollmentCode{}, &clikit.ExitError{Code: clikit.ExitDataErr, Err: errors.New(setupHint)}
+	}
+	return code, nil
 }
 
 func (i *installation) preflightReplacement(ctx context.Context, requestedMode hostingMode, priorSnap service.Snapshot, plan service.Command) error {

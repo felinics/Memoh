@@ -1,6 +1,7 @@
 package cliapp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/cli/clikit"
 	"github.com/felinics/memoh/v2/daemon/internal/clientcmd"
@@ -38,6 +40,11 @@ const (
 	// profile.
 	workspaceKey = "workspace"
 	stateDirKey  = "state_dir"
+)
+
+var (
+	tokenPipeReadTimeout = 5 * time.Second
+	errTokenPipeTimeout  = errors.New("timed out waiting for enrollment code on stdin")
 )
 
 // config is the validated configuration of one run.
@@ -312,27 +319,63 @@ func sameDirectory(a, b string) bool {
 }
 
 // readTokenPipe reads a single bounded one-time enrollment code (mc_enr_*) from
-// a pipe. Require EOF before continuing. Never prompt on a terminal or accept
-// a redirected file that a command running as the same user could reopen.
+// a pipe without blocking forever on EOF when a third-party process holds the
+// write end open. Never prompt on a terminal or accept a redirected file that a
+// command running as the same user could reopen.
 func readTokenPipe(stdin *os.File) (string, error) {
+	return readTokenPipeContext(context.Background(), stdin)
+}
+
+func readTokenPipeContext(ctx context.Context, stdin *os.File) (string, error) {
+	if stdin == nil {
+		return "", clikit.ConfigWithHint("standard input must be a pipe; the code was not used", setupHint)
+	}
 	info, err := stdin.Stat()
 	if err != nil || info.Mode()&os.ModeNamedPipe == 0 {
-		return "", clikit.ConfigWithHint("standard input must be a pipe", setupHint)
+		_ = stdin.Close()
+		return "", clikit.ConfigWithHint("standard input must be a pipe; the code was not used", setupHint)
 	}
 	// Allow one optional LF or CRLF and read one more byte to detect overflow.
-	raw, err := io.ReadAll(io.LimitReader(stdin, maxCredentialBytes+3))
-	closeErr := stdin.Close()
-	if err != nil || closeErr != nil {
-		return "", clikit.ConfigWithHint("cannot read the credential", setupHint)
+	raw, readErr := readBoundedTokenPipe(ctx, stdin, maxCredentialBytes+3, tokenPipeReadTimeout)
+	defer clear(raw)
+	if err := classifyTokenPipeError(ctx, readErr); err != nil {
+		return "", err
+	}
+	if len(raw) == 0 {
+		return "", clikit.ConfigWithHint("enrollment code on stdin is empty; the code was not used", setupHint)
+	}
+	if nl := bytes.IndexByte(raw, '\n'); nl >= 0 && nl < len(raw)-1 {
+		return "", clikit.ConfigWithHint("enrollment code on stdin must be a single line; the code was not used", setupHint)
 	}
 	token := string(raw)
 	if line, ok := strings.CutSuffix(token, "\n"); ok {
 		token = strings.TrimSuffix(line, "\r")
 	}
 	if len(token) > maxCredentialBytes {
-		return "", clikit.ConfigWithHint("credential is too long", setupHint)
+		return "", clikit.ConfigWithHint("credential is too long; the code was not used", setupHint)
 	}
 	return token, nil
+}
+
+func classifyTokenPipeError(ctx context.Context, readErr error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.Canceled) {
+			return context.Canceled
+		}
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return clikit.ConfigWithHint("timed out waiting for the enrollment code on stdin; the code was not used", setupHint)
+		}
+	}
+	if readErr == nil {
+		return nil
+	}
+	if errors.Is(readErr, context.Canceled) {
+		return context.Canceled
+	}
+	if errors.Is(readErr, errTokenPipeTimeout) || errors.Is(readErr, context.DeadlineExceeded) {
+		return clikit.ConfigWithHint("timed out waiting for the enrollment code on stdin; the code was not used", setupHint)
+	}
+	return clikit.ConfigWithHint("cannot read the credential; the code was not used", setupHint)
 }
 
 func daemonFlags(args []string, stderr io.Writer) (config, string, error) {

@@ -86,6 +86,9 @@ type Dependencies struct {
 	Pool         *db.Pool
 	TenantTx     db.TenantTransactor
 	SystemReader db.SystemReadRunner
+	// GlobalReader supplies an explicit read-only cross-tenant handle (such as role_admin_ro)
+	// for business API hosts that do not open a dedicated worker/system-reader pool.
+	GlobalReader db.GlobalReader
 	// Tenants reports membership guards and authoritative tenant lifecycle state.
 	Tenants wsspi.TenantReader
 	// Credentials rechecks previously authenticated customer credentials during managed tool execution.
@@ -620,6 +623,7 @@ func (m *Module) assemblePairing(cfg Config, deps Dependencies, base *shared.Bas
 		GlobalRead: globalRead, PublicBaseURL: deps.PublicBaseURL,
 		ClientDownloadBaseURL:          cfg.ClientDownloadBaseURL,
 		SystemReader:                   deps.SystemReader,
+		GlobalReader:                   deps.GlobalReader,
 		PortalApprovalRolloutMode:      cfg.PortalApprovalRolloutMode,
 		PortalApprovalMinClientVersion: cfg.PortalApprovalMinClientVersion,
 	})

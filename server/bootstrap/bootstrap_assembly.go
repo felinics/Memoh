@@ -472,6 +472,7 @@ func buildCoreDomainModules(
 	var sessionMod *agentsession.Module
 	if !cfgs.includeWorkers {
 		deps.SystemReader = infra.systemReader
+		deps.GlobalReader = infra.globalReader
 		workspaceMod, err = resolveWorkspaceModule(cfgs, deps, liveIAM, liveIAM, publisher, cursorSealer)
 	}
 	if err == nil && workspaceMod != nil {
@@ -501,7 +502,7 @@ func buildCoreDomainModules(
 
 // Both roles need publisher topology, but only a worker registers consumers.
 func (core *coreAssembly) bindEvents(cfgs coreConfigs, deps InfraDeps, publisher *events.TxPublisher) error {
-	if !cfgs.includeWorkers && core.iam != nil && core.workspace != nil {
+	if !cfgs.includeWorkers && cfgs.role != app.RoleClientConnector && core.iam != nil && core.workspace != nil {
 		core.container.Add(portalReaper{
 			sessions:  core.iam.ReapExpiredPendingConfirmations,
 			approvals: core.workspace.ReapExpiredPortalApprovals,
@@ -546,7 +547,7 @@ func resolveWorkspaceModule(cfgs coreConfigs, deps InfraDeps, tenants wsspi.Tena
 	return workspace.New(cfgs.workspace, workspace.Dependencies{
 		Role:       cfgs.role,
 		Forwarding: cfgs.workspaceForwarding, Redis: deps.Redis, Workload: cfgs.internalRPC.SharedSecret,
-		Pool: deps.Pool, SystemReader: deps.SystemReader, Tenants: tenants, Credentials: credentials,
+		Pool: deps.Pool, SystemReader: deps.SystemReader, GlobalReader: deps.GlobalReader, Tenants: tenants, Credentials: credentials,
 		CredentialEnvironment: cfgs.iam.CredentialEnvironment, PublicBaseURL: publicBaseURL, Events: publisher,
 		Keyring: keyring, CursorSealer: cursorSealer, Logger: deps.Logger, Now: deps.Now,
 	})
@@ -1032,6 +1033,7 @@ func buildSiteModule(
 	hasDB bool,
 	mp metric.MeterProvider,
 	publicReg *rpckit.ServiceRegistrar,
+	catalogRules procedureRuleLookup,
 ) *site.Module {
 	siteCfg := BuildSiteConfig(cfg)
 	var needsInitialSetup func(context.Context) (bool, error)
@@ -1073,7 +1075,7 @@ func buildSiteModule(
 		Admission:         buildSiteAdmissionResolver(iamMod, defaultAdmission),
 		NeedsInitialSetup: needsInitialSetup,
 		Captcha:           buildSiteCaptchaResolver(captchaProviders, publicReg),
-		CliCatalog:        buildSiteCliCatalogResolver(publicReg, features, mcpSvc),
+		CliCatalog:        buildSiteCliCatalogResolver(catalogRules, features, mcpSvc),
 		MeterProvider:     mp,
 	})
 }

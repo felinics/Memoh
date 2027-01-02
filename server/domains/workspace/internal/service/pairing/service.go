@@ -30,6 +30,7 @@ type ReleaseResolver func(ctx context.Context) (clientdist.InstallTarget, error)
 type Dependencies struct {
 	*shared.Base
 	SystemReader                   db.SystemReadRunner
+	GlobalReader                   db.GlobalReader
 	PortalApprovalRolloutMode      string
 	PortalApprovalMinClientVersion string
 	Tenants                        spi.TenantReader
@@ -44,7 +45,7 @@ type Dependencies struct {
 // Service issues and redeems single-use workspace enrollment tokens.
 type Service struct {
 	*shared.Base
-	systemReader          db.SystemReadRunner
+	crossRead             db.CrossTenantReader
 	portalMode            string
 	portalMinVersion      string
 	sessions              spi.EnrollmentSessionVerifier
@@ -64,8 +65,14 @@ type Service struct {
 
 // New creates the enrollment service. Only business hosts expose redemption.
 func New(deps Dependencies) *Service {
+	var crossRead db.CrossTenantReader
+	if deps.SystemReader != nil {
+		crossRead = db.SystemCrossTenantReader(deps.SystemReader)
+	} else if deps.GlobalReader != nil {
+		crossRead = db.DirectCrossTenantReader(deps.GlobalReader)
+	}
 	svc := &Service{
-		systemReader:          deps.SystemReader,
+		crossRead:             crossRead,
 		portalMode:            deps.PortalApprovalRolloutMode,
 		portalMinVersion:      strings.TrimSpace(deps.PortalApprovalMinClientVersion),
 		Base:                  deps.Base,

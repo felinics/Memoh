@@ -287,6 +287,52 @@ func (r *ServiceRegistrar) RuleForProcedure(procedure string) (MethodRule, bool)
 	return rule, ok
 }
 
+// ExtractServiceRules validates and extracts the declared MethodRules for sd on plane without
+// mounting any HTTP routes or mutating a ServiceRegistrar, enforcing the same plane, method_auth,
+// duplicate-procedure, and cross-service captcha-action uniqueness invariants as ServiceRegistrar.
+// Callers use this when a split API host projects authorization metadata for procedures served by
+// a trusted peer host.
+func ExtractServiceRules(plane commonv1.Plane, descriptors ...protoreflect.ServiceDescriptor) (map[string]MethodRule, error) {
+	if !isValidServicePlane(plane) {
+		return nil, fmt.Errorf("rpckit: ExtractServiceRules requires PLANE_CUSTOMER, PLANE_STAFF, or PLANE_INTERNAL, got %v", plane)
+	}
+	if len(descriptors) == 0 {
+		return nil, errors.New("rpckit: ExtractServiceRules requires at least one ServiceDescriptor")
+	}
+	rules := make(map[string]MethodRule)
+	for _, sd := range descriptors {
+		if sd == nil {
+			return nil, errors.New("rpckit: nil ServiceDescriptor passed to ExtractServiceRules")
+		}
+		servicePlane, err := extractServicePlane(sd, plane)
+		if err != nil {
+			return nil, err
+		}
+		methods := sd.Methods()
+		for i := range methods.Len() {
+			md := methods.Get(i)
+			proc := "/" + string(sd.FullName()) + "/" + string(md.Name())
+			rule, ruleErr := extractMethodRule(servicePlane, proc, md)
+			if ruleErr != nil {
+				return nil, &procedureAnnotationError{Procedure: proc, cause: ruleErr}
+			}
+			if _, exists := rules[proc]; exists {
+				return nil, fmt.Errorf("rpckit: duplicate procedure registration %s", proc)
+			}
+			if rule.CaptchaAction != "" {
+				if otherProc, dup := findDuplicateCaptchaAction(rules, proc, rule.CaptchaAction); dup {
+					return nil, &procedureAnnotationError{
+						Procedure: proc,
+						cause:     fmt.Errorf("rpckit: procedure %s reuses (memoh.common.v1.captcha) action %q already registered on %s", proc, rule.CaptchaAction, otherProc),
+					}
+				}
+			}
+			rules[proc] = rule
+		}
+	}
+	return rules, nil
+}
+
 // ValidateAllAnnotated returns a descriptive joined error if any mounted service or procedure lacked a valid
 // memoh.common.v1.service_auth, memoh.common.v1.method_auth, or optional memoh.common.v1.captcha rule matching
 // this registrar's physical plane.

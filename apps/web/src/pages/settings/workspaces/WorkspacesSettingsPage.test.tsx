@@ -397,6 +397,12 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     expect(document.body.innerHTML).not.toContain(VALID_TOKEN)
     expect(JSON.parse(safeSessionGet(PORTAL_HANDLE)!)).toEqual(handle)
     expect(document.body.textContent).toContain(m.workspaces_connectPrivateWarning())
+    // POSIX one-copy path must NOT expose any manual two-step toggle or manual paste-code steps.
+    expect(document.querySelector('button[aria-expanded]:not([role="combobox"])')).toBeNull()
+    expect(findButtonByText(m.workspaces_connectCopyCode())).toBeNull()
+    expect(document.body.textContent).not.toContain(m.workspaces_connectStep1Title())
+    expect(document.body.textContent).not.toContain(m.workspaces_connectStep2Title())
+    expect(document.body.textContent).not.toContain(m.workspaces_connectStep2Hint())
 
     // Switching to Windows PowerShell forces two-step setup with no one-click copy button.
     await act(async () => {
