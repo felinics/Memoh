@@ -5,7 +5,7 @@ import { GitFork, RotateCcw } from 'lucide-react'
 import { toast } from 'sonner'
 import { useState, type ReactNode } from 'react'
 import { useCurrentUserQuery, useCurrentTeamId, workspaceSessionKey, type TeamSessionsQuery } from '@/data'
-import { getDraftParts, updateDraft, workspaceDrafts } from '@/modules/chat/composer/useComposerDrafts'
+import { missingDraftRecovery, workspaceDrafts } from '@/modules/chat/composer/useComposerDrafts'
 import { newChatId, useChatTurn, type HistoryAction, type HistoryTarget } from '@/data/chat/chatTurn'
 import { ChatForkDialog } from '@/modules/chat/transcript/ChatForkDialog'
 import type { ChatSession } from '@/data/chat/chatHistory'
@@ -130,11 +130,7 @@ function Conversation({ session, drafts, draftId, page }: {
   }
   if (turn.missing) {
     const failed = turn.recoverable
-    const from = JSON.stringify([session.tenantId, session.userId, session.conversationId])
-    const to = JSON.stringify([session.tenantId, session.userId, draftId])
-    const edited = getDraftParts(from)
-    const hasEdit = !!turn.draft || edited.files.length > 0
-    const canRestore = (!!failed || hasEdit) && !drafts.has(draftId) && !getDraftParts(to).files.length
+    const restore = missingDraftRecovery(drafts, session, draftId, turn.draft, failed)
     const problem = turn.turnError ? m.chat_sendFailed()
       : failed ? m.chat_sendOutcomeUnknown() : m.errors_session_not_found()
     return (
@@ -145,20 +141,10 @@ function Conversation({ session, drafts, draftId, page }: {
           <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
             <Button variant="secondary" size="sm" onClick={() => void turn.refresh()}>{m.common_retry()}</Button>
             <Button variant="primary" size="sm" onClick={() => {
-              if (canRestore) {
-                // The failed send and any edit made while waiting are separate messages.
-                // In particular an empty failed text can still own attachments.
-                const saved = [...edited.saved, ...getDraftParts(to).saved]
-                if (failed && hasEdit) saved.unshift({ text: turn.draft, files: edited.files })
-                const files = failed ? (failed.files ?? []).map(file => ({ file, id: newChatId() })) : edited.files
-                drafts.set(draftId, { draft: failed?.draft ?? turn.draft, unconfirmed: [] })
-                updateDraft(to, { files, saved })
-                drafts.delete(session.conversationId)
-                updateDraft(from, { files: [], saved: [] })
-              }
+              restore?.()
               replaceSession(null)
             }}>
-              {canRestore ? m.chat_restoreDraft() : m.common_back()}
+              {restore ? m.chat_restoreDraft() : m.common_back()}
             </Button>
           </div>
         </div>

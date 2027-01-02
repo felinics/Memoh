@@ -12,6 +12,7 @@ import type { useChatTurn } from '@/data/chat/chatTurn'
 import { useMessages } from '@/infra/i18n'
 import type { ChatMessage } from '@memohai/core/chat-engine'
 import { useUserPreferences } from '@/data'
+import { useChatWorkspace } from './ChatWorkspace'
 import { useChatModelSelection } from './useChatModelSelection'
 import { playSendButtonSpring, useSendFlight } from '../transcript/send-flight'
 import { ConversationUsageRing } from './ComposerContextRow'
@@ -82,6 +83,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   }, [isMobile, session.conversationId, welcome])
   const modelSelection = useChatModelSelection(session, turn)
   const { activeModel, sendTarget, disabled: modelDisabled } = modelSelection
+  const workspace = useChatWorkspace(session, turn, modelDisabled)
   const saved = turn.history.data
   const sendFlight = useSendFlight()
   const sendBtnRef = useRef<HTMLButtonElement>(null)
@@ -93,10 +95,10 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
       usedTokens={Number(usage.totalTokens ?? usage.inputTokens ?? 0)}
     />
   )
-  const { draft, setDraft } = turn
+  const { draft } = turn
   const draftKey = session.conversationId
   const picker = useRef<HTMLInputElement>(null)
-  const filesKey = JSON.stringify([session.tenantId, session.userId, draftKey])
+  const filesKey = workspace.draftKey
   const files = useComposerAttachments(filesKey)
   const parts = useDraftParts(filesKey)
   const hasFiles = files.attachments.length > 0
@@ -104,10 +106,10 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   function switchDraft() {
     const [next, ...remaining] = parts.saved
     if (!next || turn.busy) return
-    if (draft || hasFiles) remaining.push({ text: draft, files: parts.files })
+    if (draft || hasFiles || parts.workspace) remaining.push({ text: draft, files: parts.files, workspace: parts.workspace })
     turn.resetUpload()
-    setDraft(next.text)
-    updateDraft(filesKey, { files: next.files, saved: remaining })
+    turn.setDraft(next.text)
+    updateDraft(filesKey, { files: next.files, saved: remaining, workspace: next.workspace })
   }
   function addFiles(incoming: File[]) {
     if (turn.upload.isPending || !incoming.length) return
@@ -146,7 +148,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
     if (commandDisabled(item.name)) return
     setDismissed(false)
     setSlashIndex(0)
-    setDraft(item.name === 'help' ? '/' : '')
+    workspace.editDraft(item.name === 'help' ? '/' : '')
     if (item.name === 'model') openModels.current?.()
     else if (item.name === 'compact') void turn.submitControl({ case: 'compact', value: { resume: false } })
     else if (item.name !== 'help' && session.resume) onNewSession()
@@ -157,7 +159,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
   const primaryLabel = showStopPrimary ? m.v15_chat_stopGenerating() : m.chat_send()
   const primaryButtonDisabled = showStopPrimary ? turn.stopping : command
     ? commandDisabled(command.name)
-    : turn.busy || noContent || !activeModel
+    : turn.busy || noContent || !activeModel || workspace.invalid || workspace.checking
   function activatePrimary() {
     if (primaryButtonDisabled) return
     if (showStopPrimary) turn.stop?.()
@@ -171,7 +173,11 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
         previousMessageIds: new Set(messages.map(item => item.id)),
       })
       playSendButtonSpring(sendBtnRef.current)
-      void turn.send(sendTarget, files.attachments.map(item => item.file), hasFiles ? files.clearSubmittedDraft : undefined).then(result => {
+      const target = workspace.draft ? { ...sendTarget, ...workspace.draft } : sendTarget
+      void turn.send(target, files.attachments.map(item => item.file), workspace.canSubmit, () => {
+        workspace.clearDraftWorkspace()
+        if (hasFiles) files.clearSubmittedDraft()
+      }).then(result => {
         if (result === 'interrupted') toast.error(m.chat_uploadSessionChanged())
       })
     }
@@ -191,7 +197,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
     if (event.shiftKey || event.altKey) return
     if (slashItems.length && (event.key === 'Tab' || event.key === 'Enter')) {
       event.preventDefault()
-      if (event.key === 'Tab') setDraft(slashItems[activeIndex].insertText + ' ')
+      if (event.key === 'Tab') workspace.editDraft(slashItems[activeIndex].insertText + ' ')
       else if (!event.repeat) selectCommand(slashItems[activeIndex])
       return
     }
@@ -205,8 +211,9 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
     <div data-ime-dock={welcome ? '' : undefined} className={cn('chat-composer relative w-full', welcome && 'max-w-[740px]')}>
       <PendingChatActions turn={turn} />
       <div className="composer-notices">
+        {workspace.notice}
         {turn.upload.isError && <p role="alert">{m.bots_files_uploadFailed()}</p>}
-        {turn.uploadConflict && <p role="alert">{m.chat_uploadSessionChanged()}</p>}
+        {turn.uploadConflict && !workspace.invalid && <p role="alert">{m.chat_uploadSessionChanged()}</p>}
         {parts.saved.length > 0 && (
           <Button size="sm" variant="secondary" disabled={turn.busy} onClick={switchDraft}>{m.chat_switchDraft()}</Button>
         )}
@@ -253,6 +260,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
           onPreviewChange={files.setPreviewIndex} className="max-h-36 overflow-auto" onRemove={id => {
             if (turn.upload.isPending) return
             turn.resetUpload()
+            if (!draft && parts.files.length === 1 && parts.files[0].id === id) workspace.clearDraftWorkspace()
             files.removeAttachment(id)
           }} />
         <ComposerHeight scope={draftKey} className="composer-editor flex items-start max-md:py-2">
@@ -274,7 +282,7 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
                 onChange={(event) => {
                   setDismissed(false)
                   setSlashIndex(0)
-                  setDraft(event.target.value)
+                  workspace.editDraft(event.target.value)
                 }}
                 onKeyDown={handleKeyDown}
                 className={cn(
@@ -291,14 +299,15 @@ export function ConversationComposer({ session, turn, welcome, messages, onNewSe
               addFiles(Array.from(event.target.files ?? []))
               event.target.value = ''
             }} />
-          <div className="flex shrink-0 items-center gap-1 max-md:gap-0">
+          <div className="flex min-w-0 max-w-[45%] items-center gap-1 max-md:max-w-none max-md:shrink-0 max-md:gap-0">
             <PlusMenu
               anchor={cardRef}
               welcome={welcome}
+              workspace={isMobile && workspace.trigger}
               disabled={turn.upload.isPending || files.attachments.length >= 8}
               onPickFiles={() => picker.current?.click()}
             />
-            {isMobile && ring}
+            {isMobile ? ring : workspace.trigger}
           </div>
           <div className="flex min-w-0 flex-1 items-center justify-end gap-1">
             <ModelSelector anchor={cardRef} openMenuRef={openModels} selection={modelSelection} disabled={modelDisabled} />

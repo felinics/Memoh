@@ -1,10 +1,13 @@
 import { useSyncExternalStore } from 'react'
 import {
   registerSessionResetHook,
+  registerTeamSwitchHook,
   resolveCurrentPreferencesScope,
   type PreferencesScope,
 } from '@/data'
-import type { ChatDraft } from '@/data/chat/chatTurn'
+import { newChatId, type ChatDraft, type WorkspaceBinding } from '@/data/chat/chatTurn'
+import type { ChatSession } from '@/data/chat/chatHistory'
+import type { Workspace } from '@/data/chat/workspaces.queries'
 import { getBrowserHost } from '@/infra/browser-host'
 import { readTabScopedRaw, safeSessionGet, safeSessionRemove } from '@/infra/tab-storage'
 import {
@@ -20,8 +23,16 @@ interface DraftParts {
   readonly files: readonly DraftFile[]
 }
 
+export interface DraftWorkspace {
+  readonly binding: WorkspaceBinding
+  readonly workspace?: Workspace
+  readonly invalid?: boolean
+}
+
 interface DraftExtras extends DraftParts {
-  readonly saved: readonly { text: string; files: readonly DraftFile[] }[]
+  // A workspace can be selected before typing. Never put a machine or path in Web Storage.
+  readonly workspace?: DraftWorkspace
+  readonly saved: readonly { text: string; files: readonly DraftFile[]; workspace?: DraftWorkspace }[]
 }
 
 // Files never go into Web Storage. Their lifetime is the tab's signed-in session.
@@ -37,6 +48,15 @@ registerSessionResetHook('composer-drafts', (reason) => {
   clearDraftBackups()
   extras.clear()
   workspaces.clear()
+  emitDraftChange()
+})
+
+registerTeamSwitchHook('composer-workspaces', () => {
+  for (const [key, parts] of extras) {
+    if (!parts.workspace && !parts.saved.some(draft => draft.workspace)) continue
+    const saved = parts.saved.filter(draft => draft.text || draft.files.length).map(draft => draft.workspace ? { ...draft, workspace: undefined } : draft)
+    storeParts(key, { ...parts, saved, workspace: undefined })
+  }
   emitDraftChange()
 })
 
@@ -122,11 +142,43 @@ export function hasUnsavedDrafts(): boolean {
   for (const drafts of workspaces.values()) {
     if (drafts.hasUnconfirmed()) return true
   }
-  for (const { files, saved } of extras.values()) {
-    if (files.length || saved.length) return true
+  for (const { files, saved, workspace } of extras.values()) {
+    if (files.length || saved.length || workspace) return true
   }
   const value = readTabScopedRaw(DRAFTS_STORAGE_KEY)
   return value !== null && value !== '{}' && value !== safeSessionGet(DRAFTS_STORAGE_KEY)
+}
+
+// Only offer recovery into an empty welcome slot. Recheck on click because a
+// selection made after rendering can occupy the slot without text or files.
+export function missingDraftRecovery(
+  drafts: Pick<Map<string, ChatDraft>, 'has' | 'set' | 'delete' | 'get'>,
+  session: ChatSession, draftId: string, text: string, failed?: ChatDraft['unconfirmed'][number],
+) {
+  const key = (id: string) => JSON.stringify([session.tenantId, session.userId, id])
+  const from = key(session.conversationId)
+  const to = key(draftId)
+  function occupied() {
+    const parts = getDraftParts(to)
+    return drafts.has(draftId) || !!parts.files.length || !!parts.workspace
+  }
+  const edited = getDraftParts(from)
+  const hasEdit = !!text || !!edited.files.length
+  if ((!failed && !hasEdit) || occupied()) return
+  return () => {
+    if (occupied() || getDraftParts(from) !== edited) return
+    const source = drafts.get(session.conversationId)
+    if ((source?.draft ?? '') !== text || (failed && !source?.unconfirmed.includes(failed))) return
+    // The failed input and any later edit are separate messages.
+    const saved = [...edited.saved, ...getDraftParts(to).saved]
+    if (failed && hasEdit) saved.unshift({ text, files: edited.files })
+    const files = failed ? (failed.files ?? []).map(file => ({ file, id: newChatId() })) : edited.files
+    const workspace = failed?.workspace ? { binding: failed.workspace } : undefined
+    drafts.set(draftId, { draft: failed?.draft ?? text, unconfirmed: [] })
+    updateDraft(to, { files, saved, workspace })
+    drafts.delete(session.conversationId)
+    updateDraft(from, { files: [], saved: [], workspace: undefined })
+  }
 }
 
 function readDraftText(key: string, map = readDraftMap(key)): string {
@@ -143,7 +195,7 @@ function writeText(key: string, value: string): void {
 }
 
 function storeParts(key: string, next: DraftExtras) {
-  if (next.files.length) extras.set(key, next)
+  if (next.files.length || next.workspace) extras.set(key, next)
   else if (next.saved.length) extras.set(key, { ...empty, saved: next.saved })
   else extras.delete(key)
 }

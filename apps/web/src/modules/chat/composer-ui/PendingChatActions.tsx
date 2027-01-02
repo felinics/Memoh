@@ -92,9 +92,17 @@ export function PendingChatActions({ turn }: { turn: Turn }) {
   if (!saved) return null
   const forms = saved.sessionType === 'subagent' || saved.parentConversationId ? [] : saved.pendingAsks
   const pending = saved.pending.filter(item => item.messageId && item.messageId !== saved.activeMessageId)
-  if (!forms.length && !pending.length && !turn.cancelling.isError) return null
+  // A resumed watch has only a message ID, not the original action or callback.
+  const failed = turn.receipts.filter(receipt => receipt.result?.status === 'failed')
+  if (!forms.length && !pending.length && !failed.length && !turn.cancelling.isError) return null
   return (
     <div className="mb-2 max-h-[35dvh] space-y-2 overflow-y-auto text-sm">
+      {failed.map(({ messageId }) => (
+        <div key={messageId} role="alert" className="flex items-center gap-2 text-danger">
+          {m.chat_control_configFailed()}
+          <Button variant="ghost" size="xs" onClick={() => turn.dismissReceipt(messageId)}>{m.common_close()}</Button>
+        </div>
+      ))}
       {pending.length > 0 && (
         <div className="rounded-2xl border border-card-border bg-raised px-3 py-2">
           <div className="text-xs text-ink-2">{m.chat_queue_count({ count: pending.length })}</div>

@@ -7,8 +7,7 @@ export interface WorkspacePreview {
   readonly sessionId: string | null
 }
 
-type ToolSection = 'computer' | 'folder' | 'agent' | 'mode'
-type ChatPicker = 'attachments' | 'chat-switcher' | 'models' | 'tools' | ToolSection
+type ChatPicker = 'attachments' | 'chat-workspace' | 'chat-switcher' | 'models'
 type MobileLayer =
   | { readonly kind: 'workspace'; readonly scope: string; readonly preview?: WorkspacePreview }
   | { readonly kind: ChatPicker }
@@ -28,14 +27,10 @@ export function openMobileLayer(history: RouterHistory, layer: MobileLayer, href
   else history.push(href, next)
 }
 
-// Expanding a section changes the contents of the tools popup, not its
-// depth. One Back closes the popup even after several sections were opened.
-function isToolSection(kind?: MobileLayer['kind']): kind is ToolSection {
-  return kind === 'computer' || kind === 'folder' || kind === 'agent' || kind === 'mode'
-}
-
+// Expanding the workspace section changes the contents of the add menu, not its
+// depth. One Back closes the menu even while the section is open.
 function isOpen(kind: ChatPicker, layer?: MobileLayer) {
-  return layer?.kind === kind || (kind === 'tools' && isToolSection(layer?.kind))
+  return layer?.kind === kind || (kind === 'attachments' && layer?.kind === 'chat-workspace')
 }
 
 export function canGoBackInApp(history: Pick<RouterHistory, 'canGoBack'>): boolean {
@@ -77,7 +72,7 @@ export function useChatPicker(kind: ChatPicker, isMobile: boolean) {
       if (settingsOpen) return
       openMobileLayer(history, { kind })
     } else if (isOpen(kind, history.location.state.mobileLayer)) {
-      if (isToolSection(kind)) openMobileLayer(history, { kind: 'tools' })
+      if (kind === 'chat-workspace') openMobileLayer(history, { kind: 'attachments' })
       else closeMobileLayer(history)
     }
   }

@@ -28,6 +28,12 @@ import { WorkspacesSettingsPage } from './WorkspacesSettingsPage'
 import { handle, snapshot, workdir } from './portalFixtures'
 import { PORTAL_HANDLE } from './useWorkspaceEnrollment'
 
+// The title action portals into the settings shell, which is not rendered here.
+vi.mock('@memohai/ui', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@memohai/ui')>(),
+  ModalShellTitleAction: ({ children }: { readonly children?: import('react').ReactNode }) => children ?? null,
+}))
+
 vi.mock('@/data/v2', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>()
   return {
@@ -199,17 +205,17 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     await vi.waitFor(() => {
       expect(container.textContent).toContain('MacBook Pro')
     })
-    expect(container.textContent).toContain('darwin / arm64')
     expect(container.textContent).toContain(m.workspaces_statusOnline())
     expect(container.textContent).toContain('Build Runner')
-    expect(container.textContent).toContain('linux / amd64')
+    expect(container.textContent).toContain(m.workspaces_scopeTenant())
     expect(container.textContent).toContain(m.workspaces_statusOffline())
     expect(container.textContent).toContain('Archived Box')
     expect(container.textContent).toContain(m.workspaces_statusDisabled())
 
-    // Member has manage menu only on the two private workspaces, not on the tenant-shared runner.
-    const actionTriggers = container.querySelectorAll(`button[aria-label="${m.workspaces_actionsLabel()}"]`)
-    expect(actionTriggers).toHaveLength(2)
+    // A member manages only the two private workspaces, not the tenant-shared runner.
+    for (const label of [m.workspaces_renameAction(), m.workspaces_deleteAction()]) {
+      expect(container.querySelectorAll(`button[aria-label="${label}"]`)).toHaveLength(2)
+    }
   })
 
   it('automatically converges online->offline->online without reloading and slows polling when all registered workspaces are offline', async () => {
@@ -792,8 +798,6 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
 
     const en = getMessages('en')
     expect(en.workspaces_connectConnecting()).toContain('Approved')
-    expect(en.workspaces_disableDescription()).toContain('session bindings are kept')
-    expect(en.workspaces_deleteDescription()).toContain('revokes its active session binding')
     expect(en.errors_workspace_credential_required()).not.toContain('machine credential')
     expect(en.errors_workspace_credential_revoked()).not.toContain('machine credential')
 
@@ -801,7 +805,7 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       const localized = getMessages(locale)
       expect(localized.workspaces_connectConnecting()).not.toBe(en.workspaces_connectConnecting())
       expect(localized.workspaces_disableDescription()).not.toBe(en.workspaces_disableDescription())
-      expect(localized.workspaces_deleteDescription()).not.toBe(en.workspaces_deleteDescription())
+      expect(localized.workspaces_deleteDescription({ name: 'Mac' })).not.toBe(en.workspaces_deleteDescription({ name: 'Mac' }))
       expect(localized.errors_workspace_client_upgrade_required()).not.toBe(
         en.errors_workspace_client_upgrade_required(),
       )

@@ -32,7 +32,8 @@ export type ChatRow = {
   hasNotice?: boolean;
   content: ChatItem['content'] | { case: 'preview' | 'reasoning'; value: string };
 };
-export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'>;
+export type WorkspaceBinding = Required<Pick<ChatInput, 'workspaceId' | 'workingDirectory'>>
+export type ChatTarget = Pick<ChatInput, 'providerId' | 'model' | 'reasoningEffort' | 'serviceTier'> & Partial<WorkspaceBinding>
 type ChatAction = Extract<
   NonNullable<Parameters<typeof chatClient.submitControl>[0]['action']>,
   { case: 'input' | 'config' | 'compact' | 'submitAskResponse' }
@@ -41,6 +42,13 @@ type ChatAction = Extract<
 export type AskAnswers = Record<string, { answers: string[]; userNote?: string; skipped: boolean }>
 export type HistoryTarget = { targetCommitIndex: bigint; expectedRevertClock: bigint }
 export type HistoryAction = HistoryTarget & ({ kind: 'fork'; title?: string } | { kind: 'revert' })
+
+export function validWorkingDirectory(path: string) {
+  // Go uses Unicode White_Space, not ECMAScript trim. TextEncoder alone would
+  // silently replace an unpaired UTF-16 surrogate with a different path.
+  return /\P{White_Space}/u.test(path) && !path.includes('\0') && !/\p{Surrogate}/u.test(path) &&
+    new TextEncoder().encode(path).length <= 4096
+}
 
 export async function uploadChatAttachments(session: ChatSession, files: readonly File[], signal: AbortSignal) {
   const attachments: ChatAttachment[] = []
@@ -62,6 +70,7 @@ export function sameUploadTarget(before: ConversationView | null | undefined, cu
     before.turnClock === current.turnClock && before.turnOpen === current.turnOpen &&
     before.activeMessageId === current.activeMessageId && before.canAppend === current.canAppend &&
     before.providerId === current.providerId && before.model === current.model &&
+    before.workspaceId === current.workspaceId && before.workingDirectory === current.workingDirectory &&
     before.headCommitIndex <= current.headCommitIndex && current.phase !== 'cancelling' && current.phase !== 'failed'
 }
 
@@ -72,7 +81,10 @@ export function canAppendToTurn(head: ConversationView | null | undefined) {
 
 export interface ChatDraft {
   draft: string;
-  unconfirmed: { messageId: string; draft: string; files?: readonly File[]; admitted?: boolean; error?: unknown }[];
+  // In-memory only. A rejected first input must recover its own execution target.
+  unconfirmed: {
+    messageId: string; draft: string; files?: readonly File[]; workspace?: WorkspaceBinding; admitted?: boolean; error?: unknown
+  }[];
 }
 
 const emptyDraft: ChatDraft = { draft: '', unconfirmed: [] }
@@ -458,9 +470,11 @@ export function useChatTurn(
     saveInput({ ...(drafts.get(conversationId) ?? emptyDraft), draft: value })
   }
 
-  function submitDraft(messageId: string, files?: readonly File[]) {
+  function submitDraft(messageId: string, target: ChatTarget, files?: readonly File[]) {
     const pending = drafts.get(conversationId)?.unconfirmed ?? []
-    saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft, files }] })
+    const workspace = !saved && target.workspaceId
+      ? { workspaceId: target.workspaceId, workingDirectory: target.workingDirectory || '.' } : undefined
+    saveInput({ draft: '', unconfirmed: [...pending, { messageId, draft, files, workspace }] })
   }
 
   function resolveDraft(messageId: string, receipt?: { admitted: boolean } | { error: unknown }) {
@@ -827,8 +841,16 @@ export function useChatTurn(
     (session.resume && !saved && !missing)
 
   const canChangeHistory: boolean = !!saved?.turnClock && !saved.turnOpen && saved.stage !== 'await_pending' && !busy && !live
+  // Parked tool calls can outlive the turn that started them.
+  const canConfigure = canChangeHistory && !stopId && saved?.stage !== 'tool_pending' &&
+    !saved?.pendingTools?.length && !saved?.pending.length
 
-  async function submit(action: ChatAction, target: ChatTarget, files?: readonly File[], onSubmit?: () => void) {
+  async function submit(action: ChatAction, target: ChatTarget, options: {
+    files?: readonly File[]
+    onSubmit?: () => void
+    onControlError?: (error: unknown) => void
+  } = {}) {
+    const { files, onSubmit, onControlError } = options
     const binding = boundSignal()
     if (!binding) return
     function blocked() {
@@ -840,9 +862,10 @@ export function useChatTurn(
     if (!matches || state?.status === 'error') return blocked()
     if (saved && (state?.status !== 'success' || state.fetchStatus !== 'idle' || state.isInvalidated)) return blocked()
     const configuring = action.case === 'config'
+    if (configuring && !canConfigure) return blocked()
     const append = !!saved?.turnOpen
     if (append) {
-      if (configuring || !canAppend || active.current?.configuring) return blocked()
+      if (!canAppend || active.current?.configuring) return blocked()
       if (active.current && active.current.messageId !== watchId) return blocked()
     } else if (active.current) return blocked()
 
@@ -868,7 +891,7 @@ export function useChatTurn(
         // Keep tracking in this view even if the browser disallows persistence.
       }
     } else if (input) {
-      submitDraft(messageId, files)
+      submitDraft(messageId, target, files)
       onSubmit?.()
       if (!saved) onFirstSend()
     }
@@ -884,6 +907,10 @@ export function useChatTurn(
     } catch (error) {
       if (submitting.current !== controller || !currentTenant(session)) return
       if (input) resolveDraft(messageId, { error })
+      if (onControlError) {
+        submission.reset()
+        onControlError(error)
+      }
       if (turn) release(turn)
       if (!(parseApiError(error).kind === 'unauthenticated')) void reload()
       return
@@ -913,9 +940,11 @@ export function useChatTurn(
     return submit({ case: 'submitAskResponse', value: { askId, expectedRevertClock, answers } }, saved)
   }
 
-  async function send(target: ChatTarget, files: readonly File[] = [], onSubmit?: () => void): Promise<'interrupted' | void> {
+  async function send(target: ChatTarget, files: readonly File[], workspaceCurrent: () => boolean, onSubmit: () => void): Promise<'interrupted' | void> {
     if (busy || uploading.current || submitting.current || (session.resume && !saved?.turnClock)) return
     if ((!draft.trim() && !files.length) || !target.providerId || !target.model.trim()) return
+    const { workspaceId, workingDirectory = '.', ...model } = target
+    if (!saved && workspaceId && !validWorkingDirectory(workingDirectory)) return
     setUploadConflict(false)
     let attachments: ChatAttachment[] = []
     if (files.length) {
@@ -938,12 +967,22 @@ export function useChatTurn(
         return
       }
     }
-    await submit({ case: 'input', value: { text: draft.trim(), attachments, ...(saved ? {} : target) } }, target, files, onSubmit)
+    // The history snapshot cannot detect a draft swap or workspace revocation
+    // during an upload. Re-read both stores before clearing any local input.
+    if (!workspaceCurrent()) {
+      setUploadConflict(true)
+      return
+    }
+    const initial = saved ? {} : { ...model, ...(workspaceId ? { workspaceId, workingDirectory } : {}) }
+    await submit({ case: 'input', value: { text: draft.trim(), attachments, ...initial } }, target, { files, onSubmit })
   }
 
-  async function submitControl(action: Extract<ChatAction, { case: 'config' | 'compact' }>) {
+  async function submitControl(
+    action: Extract<ChatAction, { case: 'config' | 'compact' }>,
+    onControlError?: (error: unknown) => void,
+  ) {
     if (!saved?.turnClock) return
-    await submit(action, { providerId: saved.providerId, model: saved.model })
+    return submit(action, { providerId: saved.providerId, model: saved.model }, { onControlError })
   }
 
   const previous =
@@ -967,6 +1006,7 @@ export function useChatTurn(
     answer,
     cancelling,
     canChangeHistory,
+    canConfigure,
     historyAction,
     upload,
     uploadConflict,

@@ -10,9 +10,11 @@ import {
   useMutation,
   useQuery,
   useQueryClient,
+  type QueryClient,
   type QueryFunctionContext,
 } from '@tanstack/react-query'
 import { useCurrentUserQuery, authKeys, type PlatformUserProfile } from '../account/auth.queries'
+import { syncChatWorkspaceName, syncChatWorkspaceRegistration } from '../chat/workspaces.queries'
 import {
   getAuthRequestVersion,
   onAuthSessionCleared,
@@ -261,64 +263,108 @@ export function useWorkspacesListQuery(
   })
 }
 
-export function useDisableWorkspaceMutation(identity: WorkspaceIdentity | null) {
+// Requests can outlive the settings panel. Keep ordering with the query client,
+// not the component, and retain only the latest pending request per workspace.
+const lifecycleClocks = new WeakMap<QueryClient, {
+  identityGeneration: number
+  mutationSeq: number
+  latestSeq: Map<string, number>
+}>()
+
+function beginWorkspaceMutation(client: QueryClient, identity: WorkspaceIdentity | null, workspaceId: string) {
+  if (!identity || !isCurrentWorkspaceIdentity(identity, client)) throw new Error('stale_workspace_identity')
+  let clock = lifecycleClocks.get(client)
+  if (!clock) {
+    clock = { identityGeneration: 0, mutationSeq: 0, latestSeq: new Map() }
+    lifecycleClocks.set(client, clock)
+  }
+  const key = hashKey([identity.tenantId, identity.userId, workspaceId])
+  const generation = clock.identityGeneration
+  const seq = ++clock.mutationSeq
+  clock.latestSeq.set(key, seq)
+  const unsubscribe = subscribeWorkspaceIdentityChange(identity, () => {
+    // Concurrent requests can observe the same transition.
+    if (clock.identityGeneration === generation) clock.identityGeneration++
+  }, client)
+  return {
+    identity,
+    isCurrent: () => clock.identityGeneration === generation && clock.latestSeq.get(key) === seq &&
+      isCurrentWorkspaceIdentity(identity, client),
+    release() {
+      unsubscribe()
+      if (clock.latestSeq.get(key) === seq) clock.latestSeq.delete(key)
+    },
+  }
+}
+
+function useWorkspaceLifecycleMutation<T>(
+  identity: WorkspaceIdentity | null,
+  action: 'disable' | 'enable' | 'delete',
+  request: (workspaceId: string, options: ReturnType<typeof workspaceCallOptions>) => Promise<T>,
+) {
   const queryClient = useQueryClient()
-  return useMutation<Workspace | undefined, unknown, string>({
+  return useMutation<T, unknown, string, ReturnType<typeof beginWorkspaceMutation>>({
     networkMode: 'always',
     gcTime: 0,
     retry: false,
+    onMutate: (workspaceId) => beginWorkspaceMutation(queryClient, identity, workspaceId),
     mutationFn: async (workspaceId) => {
       if (!identity || !isCurrentWorkspaceIdentity(identity, queryClient)) {
         throw new Error('stale_workspace_identity')
       }
-      const res = await workspaceClient.disableWorkspace({ workspaceId }, workspaceCallOptions(identity))
-      return res.workspace
+      return request(workspaceId, workspaceCallOptions(identity))
     },
-    onSettled: () => {
-      if (identity && isCurrentWorkspaceIdentity(identity, queryClient)) {
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.listAll(identity.tenantId, identity.userId) })
+    onSuccess: (_, workspaceId, mutation) => {
+      if (mutation?.isCurrent()) {
+        syncChatWorkspaceRegistration(queryClient, mutation.identity, workspaceId, action)
       }
     },
+    onSettled: (_, _error, _workspaceId, mutation) => {
+      if (!mutation) return
+      const current = mutation.isCurrent()
+      mutation.release()
+      if (current) {
+        const { tenantId, userId } = mutation.identity
+        void queryClient.invalidateQueries({ queryKey: workspaceKeys.listAll(tenantId, userId) })
+      }
+    },
+  })
+}
+
+export function useDisableWorkspaceMutation(identity: WorkspaceIdentity | null) {
+  return useWorkspaceLifecycleMutation<Workspace | undefined>(identity, 'disable', async (workspaceId, options) => {
+    const res = await workspaceClient.disableWorkspace({ workspaceId }, options)
+    return res.workspace
   })
 }
 
 export function useEnableWorkspaceMutation(identity: WorkspaceIdentity | null) {
-  const queryClient = useQueryClient()
-  return useMutation<Workspace | undefined, unknown, string>({
-    networkMode: 'always',
-    gcTime: 0,
-    retry: false,
-    mutationFn: async (workspaceId) => {
-      if (!identity || !isCurrentWorkspaceIdentity(identity, queryClient)) {
-        throw new Error('stale_workspace_identity')
-      }
-      const res = await workspaceClient.enableWorkspace({ workspaceId }, workspaceCallOptions(identity))
-      return res.workspace
-    },
-    onSettled: () => {
-      if (identity && isCurrentWorkspaceIdentity(identity, queryClient)) {
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.listAll(identity.tenantId, identity.userId) })
-      }
-    },
+  return useWorkspaceLifecycleMutation<Workspace | undefined>(identity, 'enable', async (workspaceId, options) => {
+    const res = await workspaceClient.enableWorkspace({ workspaceId }, options)
+    return res.workspace
   })
 }
 
 export function useDeleteWorkspaceMutation(identity: WorkspaceIdentity | null) {
+  return useWorkspaceLifecycleMutation(identity, 'delete', async (workspaceId, options) => {
+    await workspaceClient.deleteWorkspace({ workspaceId }, options)
+  })
+}
+
+export function useRenameWorkspaceMutation(identity: WorkspaceIdentity) {
   const queryClient = useQueryClient()
-  return useMutation<void, unknown, string>({
+  return useMutation({
     networkMode: 'always',
     gcTime: 0,
     retry: false,
-    mutationFn: async (workspaceId) => {
-      if (!identity || !isCurrentWorkspaceIdentity(identity, queryClient)) {
-        throw new Error('stale_workspace_identity')
-      }
-      await workspaceClient.deleteWorkspace({ workspaceId }, workspaceCallOptions(identity))
+    mutationFn: async ({ workspaceId, name }: { readonly workspaceId: string; readonly name: string }) => {
+      if (!isCurrentWorkspaceIdentity(identity, queryClient)) throw new Error('stale_workspace_identity')
+      await workspaceClient.renameWorkspace({ workspaceId, name }, workspaceCallOptions(identity))
     },
-    onSettled: () => {
-      if (identity && isCurrentWorkspaceIdentity(identity, queryClient)) {
-        void queryClient.invalidateQueries({ queryKey: workspaceKeys.listAll(identity.tenantId, identity.userId) })
-      }
+    onSuccess: (_, { workspaceId }) => {
+      if (!isCurrentWorkspaceIdentity(identity, queryClient)) return
+      syncChatWorkspaceName(queryClient, identity, workspaceId)
+      void queryClient.invalidateQueries({ queryKey: workspaceKeys.listAll(identity.tenantId, identity.userId) })
     },
   })
 }

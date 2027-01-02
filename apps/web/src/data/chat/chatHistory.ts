@@ -52,7 +52,8 @@ export type ConversationView = WindowData &
   Pick<ConversationState, 'turnOpen' | 'activeMessageId' | 'pending' | 'phase' | 'canAppend' | 'errorCode'> &
   Pick<ConversationState, 'latestUsage' | 'title' | 'stage' | 'sessionType' | 'parentConversationId'> &
   Pick<ObservedSettings, 'providerId' | 'model'> &
-  Partial<Pick<ObservedSettings, 'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens'>>;
+  Partial<Pick<ConversationState, 'pendingTools'>> &
+  Partial<Pick<ObservedSettings, 'reasoningEffort' | 'serviceTier' | 'thinkingBudgetTokens' | 'workspaceId' | 'workingDirectory' | 'protocol'>>;
 type Conversation = ConversationView | null;
 
 function project(state: ConversationState, { items, nextBefore, recordedMessageIds, pendingAsks }: WindowData): ConversationView {
@@ -72,11 +73,15 @@ function project(state: ConversationState, { items, nextBefore, recordedMessageI
     turnOpen: state.turnOpen,
     activeMessageId: state.activeMessageId,
     pending: state.pending,
+    pendingTools: state.pendingTools,
     phase: state.phase,
     canAppend: state.canAppend,
     latestUsage: state.latestUsage,
     providerId: settings?.providerId ?? '',
     model: settings?.model ?? '',
+    protocol: settings?.protocol,
+    workspaceId: settings?.workspaceId,
+    workingDirectory: settings?.workingDirectory,
     reasoningEffort: settings?.reasoningEffort,
     serviceTier: settings?.serviceTier,
     thinkingBudgetTokens: settings?.thinkingBudgetTokens,

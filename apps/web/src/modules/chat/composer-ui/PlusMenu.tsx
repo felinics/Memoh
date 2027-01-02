@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Paperclip, Plus } from 'lucide-react'
 import {
   BottomSheetActionItem,
@@ -17,10 +18,11 @@ interface PlusMenuProps {
   readonly anchor: ComposerAnchor
   readonly welcome: boolean
   readonly disabled: boolean
+  readonly workspace?: ReactNode
   readonly onPickFiles: () => void
 }
 
-export function PlusMenu({ anchor, welcome, disabled, onPickFiles }: PlusMenuProps) {
+export function PlusMenu({ anchor, welcome, disabled, workspace, onPickFiles }: PlusMenuProps) {
   const m = useMessages()
   const isMobile = useIsMobileViewport()
   const [open, setOpen] = useChatPicker('attachments', isMobile)
@@ -31,12 +33,13 @@ export function PlusMenu({ anchor, welcome, disabled, onPickFiles }: PlusMenuPro
         anchor={anchor}
         side={welcome ? 'bottom' : 'top'}
         label={m.common_add()}
-        disabled={disabled}
+        disabled={disabled && !workspace}
         trigger={<Plus size={22} strokeWidth={1.8} aria-hidden />}
         open={open}
         onOpenChange={setOpen}
       >
         <BottomSheetActionItem
+          disabled={disabled}
           icon={<Paperclip size={19} strokeWidth={1.7} aria-hidden="true" />}
           onClick={() => {
             setOpen(false)
@@ -45,6 +48,7 @@ export function PlusMenu({ anchor, welcome, disabled, onPickFiles }: PlusMenuPro
         >
           {m.chat_attachFiles()}
         </BottomSheetActionItem>
+        {workspace}
       </ComposerMenu>
     )
   }

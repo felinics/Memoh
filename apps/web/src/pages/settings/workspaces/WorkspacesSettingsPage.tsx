@@ -5,33 +5,39 @@ import {
   WorkspaceOwnerScope,
   type Workspace,
 } from '@memoh/api-sdk'
-import { ComputerIcon } from '@memohai/icon/ui'
 import {
-  ActionMenu,
   Badge,
   Button,
   CalloutBanner,
-  ConfirmDialog,
+  ConfirmPopover,
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   EmptyState,
   IconButton,
+  InlineLoadingRow,
+  Input,
   MobileTopBarButton,
   ModalShellTitleAction,
+  SettingsRow,
   SettingsSection,
   Spinner,
-  StatusDot,
   TargetScope,
   useUiTarget,
 } from '@memohai/ui'
 import { useQueryClient } from '@tanstack/react-query'
-import { MoreHorizontal, Pause, Play, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
+import { Pause, Pencil, Plus, ShieldAlert, Trash2 } from 'lucide-react'
 import { useCallback, useLayoutEffect, useState } from 'react'
 import { toast } from 'sonner'
 import {
   canManageWorkspace,
-  timestampToDate,
   useDeleteWorkspaceMutation,
   useDisableWorkspaceMutation,
   useEnableWorkspaceMutation,
+  useRenameWorkspaceMutation,
   useWorkspaceSessionKey,
   useWorkspacesListQuery,
   useWorkspaceTenantAccessQuery,
@@ -39,56 +45,18 @@ import {
   workspaceKeys,
   type WorkspaceIdentity,
 } from '@/data'
-import { useLocale, useMessages, type Messages } from '@/infra/i18n'
+import { useMessages, type Messages } from '@/infra/i18n'
 import { formatLocalizedApiError, toastApiError } from '@/shared/feedback/toast-error'
-import { formatDateTime } from '@/shared/format/datetime'
 import { useSettingsPages } from '@/shared/routing'
 import { ConnectWorkspaceDialog } from './ConnectWorkspaceDialog'
 import { clearPortalHandle, useWorkspaceEnrollment } from './useWorkspaceEnrollment'
 
-type PendingAction =
-  | { readonly kind: 'disable'; readonly workspace: Workspace }
-  | { readonly kind: 'delete'; readonly workspace: Workspace }
-
-function resolveStatusPresentation(workspace: Workspace, m: Messages) {
-  if (workspace.lifecycle === WorkspaceLifecycle.DISABLED) {
-    return {
-      dotStatus: 'neutral' as const,
-      pulse: false,
-      badgeVariant: 'neutral' as const,
-      label: m.workspaces_statusDisabled(),
-    }
-  }
+function resolveStatusLabel(workspace: Workspace, m: Messages) {
+  if (workspace.lifecycle === WorkspaceLifecycle.DISABLED) return m.workspaces_statusDisabled()
   const state = workspaceConnectionState(workspace)
-  if (state === 'online') {
-    return {
-      dotStatus: 'ok' as const,
-      pulse: true,
-      badgeVariant: 'ok' as const,
-      label: m.workspaces_statusOnline(),
-    }
-  }
-  if (state === 'offline') {
-    return {
-      dotStatus: 'neutral' as const,
-      pulse: false,
-      badgeVariant: 'neutral' as const,
-      label: m.workspaces_statusOffline(),
-    }
-  }
-  return {
-    dotStatus: 'warning' as const,
-    pulse: false,
-    badgeVariant: 'warning' as const,
-    label: m.workspaces_statusUnknown(),
-  }
-}
-
-function formatPlatform(workspace: Workspace): string {
-  const os = workspace.environment?.os?.trim() ?? ''
-  const arch = workspace.environment?.arch?.trim() ?? ''
-  if (os && arch) return `${os} / ${arch}`
-  return os || arch
+  if (state === 'online') return m.workspaces_statusOnline()
+  if (state === 'offline') return m.workspaces_statusOffline()
+  return m.workspaces_statusUnknown()
 }
 
 export function WorkspacesSettingsPage() {
@@ -184,13 +152,13 @@ function WorkspacesListContent({
   readonly onInvalidated: () => void
 }) {
   const m = useMessages()
-  const { locale } = useLocale()
   const isMobile = useSettingsPages()
   const queryClient = useQueryClient()
 
   const [pageToken, setPageToken] = useState('')
   const [connectOpen, setConnectOpen] = useState(false)
-  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
+  const [renaming, setRenaming] = useState<Workspace | null>(null)
+  const [renameValue, setRenameValue] = useState('')
 
   const listQuery = useWorkspacesListQuery(identity, pageToken)
   const disableMutation = useDisableWorkspaceMutation(identity)
@@ -203,9 +171,12 @@ function WorkspacesListContent({
     })
   }, [identity.tenantId, identity.userId, queryClient])
 
+  const renameMutation = useRenameWorkspaceMutation(identity)
+  const renameBusy = renameMutation.isPending
+  const renameValid = renameValue.trim().length > 0 && renameValue.trim() !== renaming?.name
+
   const handleAccessLost = useCallback(() => {
     setConnectOpen(false)
-    setPendingAction(null)
     onAccessLost()
   }, [onAccessLost])
 
@@ -220,27 +191,18 @@ function WorkspacesListContent({
     setConnectOpen(true)
   }
 
-  const handleEnable = async (workspace: Workspace) => {
+  async function run(action: 'enable' | 'disable' | 'delete', workspace: Workspace) {
     try {
-      await enableMutation.mutateAsync(workspace.id)
-      toast.success(m.workspaces_enableDone())
-    } catch (error) {
-      toastApiError(error, m.common_requestFailed(), { m })
-    }
-  }
-
-  const handleConfirmPendingAction = async () => {
-    if (!pendingAction) return
-    const target = pendingAction
-    try {
-      if (target.kind === 'disable') {
-        await disableMutation.mutateAsync(target.workspace.id)
+      if (action === 'enable') {
+        await enableMutation.mutateAsync(workspace.id)
+        toast.success(m.workspaces_enableDone())
+      } else if (action === 'disable') {
+        await disableMutation.mutateAsync(workspace.id)
         toast.success(m.workspaces_disableDone())
       } else {
-        await deleteMutation.mutateAsync(target.workspace.id)
+        await deleteMutation.mutateAsync(workspace.id)
         toast.success(m.workspaces_deleteDone())
       }
-      setPendingAction(null)
     } catch (error) {
       toastApiError(error, m.common_requestFailed(), { m })
     }
@@ -252,6 +214,8 @@ function WorkspacesListContent({
   const hasData = Boolean(listQuery.data)
   const invalidPageToken = listQuery.isError && isInvalidPageTokenError(parseApiError(listQuery.error))
   const actionBusy = disableMutation.isPending || enableMutation.isPending || deleteMutation.isPending
+  const loadFailed = formatLocalizedApiError(listQuery.error, m.common_loadFailed(), { m }).message
+
   const observationKey = enrollment.connectionObservation?.online
     && enrollment.connectionObservation.onlineAt !== undefined
     ? `${enrollment.connectionObservation.workspaceId}:${enrollment.connectionObservation.onlineAt}`
@@ -281,225 +245,167 @@ function WorkspacesListContent({
     observedLiveUpdate ?? (observationKey && observedLive?.key === observationKey ? observedLive.status : 'online')
 
   return (
-    <div className="flex flex-col gap-5">
-      {isMobile ? (
-        <ModalShellTitleAction>
-          <MobileTopBarButton
-            label={m.workspaces_connectButton()}
-            onClick={openConnect}
-          >
+    <div className="flex flex-col gap-6">
+      <ModalShellTitleAction>
+        {isMobile ? (
+          <MobileTopBarButton label={m.workspaces_connectButton()} onClick={openConnect}>
             <Plus size={20} strokeWidth={1.85} aria-hidden="true" />
           </MobileTopBarButton>
-        </ModalShellTitleAction>
-      ) : (
-        <ModalShellTitleAction>
-          <div className="flex items-center gap-2">
-            <IconButton
-              label={m.common_refresh()}
-              size="sm"
-              quiet
-              disabled={listQuery.isFetching}
-              onClick={() => void listQuery.refetch()}
-            >
-              <RefreshCw
-                size={15}
-                strokeWidth={1.75}
-                className={listQuery.isFetching ? 'animate-spin' : undefined}
-                aria-hidden="true"
-              />
-            </IconButton>
-            <Button
-              variant="primary"
-              size="sm"
-              leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
-              onClick={openConnect}
-            >
-              {m.workspaces_connectButton()}
-            </Button>
-          </div>
-        </ModalShellTitleAction>
-      )}
+        ) : (
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
+            onClick={openConnect}
+          >
+            {m.workspaces_connectButton()}
+          </Button>
+        )}
+      </ModalShellTitleAction>
 
       {listQuery.isError && hasData && !invalidPageToken && (
         <CalloutBanner
           tone="warning"
-          description={formatLocalizedApiError(listQuery.error, m.common_loadFailed(), { m }).message}
+          description={loadFailed}
           action={
-            <Button
-              size="xs"
-              variant="secondary"
-              loading={listQuery.isFetching}
-              onClick={() => void listQuery.refetch()}
-            >
+            <Button size="xs" variant="secondary" loading={listQuery.isFetching} onClick={() => void listQuery.refetch()}>
               {m.common_retry()}
             </Button>
           }
         />
       )}
 
-      {listQuery.isPending ? (
-        <div className="flex min-h-[200px] items-center justify-center">
-          <Spinner size="md" />
-        </div>
-      ) : listQuery.isError && (!hasData || invalidPageToken) ? (
-        <CalloutBanner
-          tone="danger"
-          description={formatLocalizedApiError(listQuery.error, m.common_loadFailed(), { m }).message}
-          action={
+      <SettingsSection
+        footer={
+          prevPageToken || nextPageToken ? (
+            <div className="flex items-center justify-end gap-2 px-4 py-2.5">
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!prevPageToken || listQuery.isFetching}
+                onClick={() => setPageToken(prevPageToken)}
+              >
+                {m.workspaces_pagePrevious()}
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                disabled={!nextPageToken || listQuery.isFetching}
+                onClick={() => setPageToken(nextPageToken)}
+              >
+                {m.workspaces_pageNext()}
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {listQuery.isPending && !hasData ? (
+          <InlineLoadingRow surface="card-row">{m.common_loading()}</InlineLoadingRow>
+        ) : listQuery.isError && (!hasData || invalidPageToken) ? (
+          <SettingsRow label={m.common_loadFailed()} description={loadFailed} align="start">
             <Button
-              size="xs"
+              type="button"
               variant="secondary"
+              size="xs"
               loading={listQuery.isFetching}
-              onClick={() => {
-                if (invalidPageToken && pageToken) {
-                  setPageToken('')
-                } else {
-                  void listQuery.refetch()
-                }
-              }}
+              onClick={() => invalidPageToken && pageToken ? setPageToken('') : void listQuery.refetch()}
             >
               {m.common_retry()}
             </Button>
-          }
-        />
-      ) : items.length === 0 ? (
-        <SettingsSection description={m.workspaces_description()}>
-          <EmptyState
-            icon={<ComputerIcon size={28} strokeWidth={1.5} aria-hidden="true" />}
-            title={m.workspaces_emptyTitle()}
-            description={m.workspaces_emptyDescription()}
-            action={
-              <Button
-                variant="primary"
-                size="sm"
-                leadingIcon={<Plus size={14} strokeWidth={1.75} aria-hidden="true" />}
-                onClick={openConnect}
-              >
-                {m.workspaces_connectButton()}
-              </Button>
-            }
-          />
-        </SettingsSection>
-      ) : (
-        <SettingsSection
-          description={m.workspaces_description()}
-          dividerInset="1rem"
-          footer={
-            prevPageToken || nextPageToken ? (
-              <div className="flex items-center justify-end gap-2 px-4 py-2.5">
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  disabled={!prevPageToken || listQuery.isFetching}
-                  onClick={() => setPageToken(prevPageToken)}
-                >
-                  {m.workspaces_pagePrevious()}
-                </Button>
-                <Button
-                  size="xs"
-                  variant="secondary"
-                  disabled={!nextPageToken || listQuery.isFetching}
-                  onClick={() => setPageToken(nextPageToken)}
-                >
-                  {m.workspaces_pageNext()}
-                </Button>
-              </div>
-            ) : undefined
-          }
-        >
-          {items.map((workspace) => {
-            const status = resolveStatusPresentation(workspace, m)
-            const platformLabel = formatPlatform(workspace)
-            const createdDate = timestampToDate(workspace.createdAt)
-            const createdLabel = createdDate
-              ? m.workspaces_registeredAt({ time: formatDateTime(createdDate, { locale }) })
-              : ''
-            const metaParts = [platformLabel, createdLabel].filter(Boolean)
+          </SettingsRow>
+        ) : items.length === 0 ? (
+          <div className="px-4 py-8 text-center">
+            <p className="text-[13.5px] font-medium text-ink">{m.workspaces_emptyTitle()}</p>
+            <p className="mx-auto mt-1 max-w-md text-[12.5px] leading-relaxed text-ink-3">{m.workspaces_emptyDescription()}</p>
+          </div>
+        ) : (
+          items.map((workspace) => {
+            const statusLabel = resolveStatusLabel(workspace, m)
             const manageable = canManageWorkspace(workspace, identity.userId, canManageTenant)
             const isDisabled = workspace.lifecycle === WorkspaceLifecycle.DISABLED
             const isTenantScoped = workspace.ownerScope === WorkspaceOwnerScope.TENANT
-
+            const removeMessage = m.workspaces_deleteDescription({ name: workspace.name })
             return (
-              <div
-                key={workspace.id}
-                className="flex items-center justify-between gap-3 px-4 py-3.5"
-              >
-                <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <StatusDot
-                    status={status.dotStatus}
-                    pulse={status.pulse}
-                    label={status.label}
-                    className="mt-1.5"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="truncate text-[14px] font-medium text-ink">
-                        <bdi>{workspace.name}</bdi>
-                      </span>
-                      <Badge variant={status.badgeVariant} size="xs">
-                        {status.label}
-                      </Badge>
-                      <Badge variant="surface" size="xs">
-                        {isTenantScoped ? m.workspaces_scopeTenant() : m.workspaces_scopeUser()}
-                      </Badge>
-                    </div>
-                    {metaParts.length > 0 && (
-                      <p className="mt-1 truncate text-[12px] text-ink-3">
-                        {metaParts.join(' · ')}
-                      </p>
-                    )}
-                  </div>
+              <SettingsRow key={workspace.id} stack="sm" className="max-md:flex-col max-md:items-stretch max-md:gap-2.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                  <span className="truncate text-[14px] font-medium text-ink"><bdi>{workspace.name}</bdi></span>
+                  {isTenantScoped && (
+                    <Badge variant="surface" size="xs" className="shrink-0">{m.workspaces_scopeTenant()}</Badge>
+                  )}
                 </div>
 
-                {manageable && (
-                  <ActionMenu
-                    disabled={actionBusy}
-                    trigger={
-                      <IconButton
-                        label={m.workspaces_actionsLabel()}
-                        size="xs"
-                        quiet
-                        disabled={actionBusy}
-                      >
-                        <MoreHorizontal size={16} strokeWidth={1.75} aria-hidden="true" />
-                      </IconButton>
-                    }
-                    items={[
-                      isDisabled
-                        ? {
-                            id: 'enable',
-                            label: m.workspaces_enableAction(),
-                            icon: <Play size={14} strokeWidth={1.75} aria-hidden="true" />,
-                            onSelect: () => {
-                              void handleEnable(workspace)
-                            },
-                          }
-                        : {
-                            id: 'disable',
-                            label: m.workspaces_disableAction(),
-                            icon: <Pause size={14} strokeWidth={1.75} aria-hidden="true" />,
-                            onSelect: () => {
-                              setPendingAction({ kind: 'disable', workspace })
-                            },
-                          },
-                      {
-                        id: 'delete',
-                        label: m.workspaces_deleteAction(),
-                        destructive: true,
-                        separate: true,
-                        icon: <Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />,
-                        onSelect: () => {
-                          setPendingAction({ kind: 'delete', workspace })
-                        },
-                      },
-                    ]}
-                  />
-                )}
-              </div>
+                <div className="flex shrink-0 items-center gap-2 max-md:w-full max-md:flex-wrap">
+                  <span className="text-[12px] text-ink-3 max-md:mr-auto">{statusLabel}</span>
+
+                  {manageable && isDisabled && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="xs"
+                      disabled={actionBusy}
+                      onClick={() => void run('enable', workspace)}
+                      className="max-md:h-8"
+                    >
+                      {m.workspaces_enableAction()}
+                    </Button>
+                  )}
+
+                  {manageable && (
+                    <IconButton
+                      label={m.workspaces_renameAction()}
+                      size="xs"
+                      disabled={actionBusy}
+                      className="max-md:size-9"
+                      onClick={() => {
+                        setRenameValue(workspace.name)
+                        setRenaming(workspace)
+                      }}
+                    >
+                      <Pencil size={14} strokeWidth={1.65} aria-hidden="true" />
+                    </IconButton>
+                  )}
+
+                  {manageable && !isDisabled && (
+                    <ConfirmPopover
+                      title={m.workspaces_disableTitle()}
+                      description={m.workspaces_disableDescription()}
+                      cancelLabel={m.common_cancel()}
+                      confirmLabel={m.workspaces_disableAction()}
+                      loading={disableMutation.isPending}
+                      disabled={actionBusy}
+                      onConfirm={() => run('disable', workspace)}
+                      trigger={
+                        <IconButton label={m.workspaces_disableAction()} size="xs" disabled={actionBusy} className="max-md:size-9">
+                          <Pause size={14} strokeWidth={1.65} aria-hidden="true" />
+                        </IconButton>
+                      }
+                    />
+                  )}
+
+                  {manageable && (
+                    <ConfirmPopover
+                      title={m.workspaces_deleteTitle()}
+                      description={removeMessage}
+                      cancelLabel={m.common_cancel()}
+                      confirmLabel={m.workspaces_deleteAction()}
+                      destructive
+                      loading={deleteMutation.isPending}
+                      disabled={actionBusy}
+                      onConfirm={() => run('delete', workspace)}
+                      trigger={
+                        <IconButton label={m.workspaces_deleteAction()} size="xs" disabled={actionBusy} className="max-md:size-9">
+                          <Trash2 size={14} strokeWidth={1.65} aria-hidden="true" />
+                        </IconButton>
+                      }
+                    />
+                  )}
+                </div>
+              </SettingsRow>
             )
-          })}
-        </SettingsSection>
-      )}
+          })
+        )}
+      </SettingsSection>
 
       <ConnectWorkspaceDialog
         open={connectOpen}
@@ -515,35 +421,50 @@ function WorkspacesListContent({
         }}
       />
 
-      <ConfirmDialog
-        open={pendingAction !== null}
-        onOpenChange={(open) => {
-          if (!open && !actionBusy) setPendingAction(null)
+      <Dialog
+        open={renaming !== null}
+        onOpenChange={(next) => {
+          if (!next && !renameBusy) setRenaming(null)
         }}
-        title={
-          pendingAction?.kind === 'disable'
-            ? m.workspaces_disableTitle()
-            : m.workspaces_deleteTitle()
-        }
-        description={
-          pendingAction?.kind === 'disable'
-            ? m.workspaces_disableDescription()
-            : m.workspaces_deleteDescription()
-        }
-        detail={pendingAction?.workspace.name}
-        confirmLabel={
-          pendingAction?.kind === 'disable'
-            ? m.workspaces_disableConfirm()
-            : m.workspaces_deleteConfirm()
-        }
-        cancelLabel={m.common_cancel()}
-        variant={pendingAction?.kind === 'disable' ? 'primary' : 'danger'}
-        loading={disableMutation.isPending || deleteMutation.isPending}
-        cancelDisabled={actionBusy}
-        onConfirm={() => {
-          void handleConfirmPendingAction()
-        }}
-      />
+      >
+        <DialogContent size="sm" showClose>
+          <DialogHeader className="pr-8">
+            <DialogTitle>{m.workspaces_renameTitle()}</DialogTitle>
+          </DialogHeader>
+          <form
+            className="mt-4"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (renaming && renameValid && !renameBusy) {
+                renameMutation.mutate({ workspaceId: renaming.id, name: renameValue.trim() }, {
+                  onSuccess: () => {
+                    toast.success(m.workspaces_renameDone())
+                    setRenaming(null)
+                  },
+                  onError: (error) => toastApiError(error, m.common_requestFailed(), { m }),
+                })
+              }
+            }}
+          >
+            <Input
+              autoFocus
+              autoComplete="off"
+              aria-label={m.workspaces_renameAction()}
+              placeholder={m.workspaces_renamePlaceholder()}
+              value={renameValue}
+              onChange={(event) => setRenameValue(event.target.value)}
+            />
+            <DialogFooter>
+              <DialogClose render={<Button type="button" variant="ghost" size="sm" />} disabled={renameBusy}>
+                {m.common_cancel()}
+              </DialogClose>
+              <Button type="submit" variant="primary" size="sm" loading={renameBusy} disabled={!renameValid}>
+                {m.common_save()}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

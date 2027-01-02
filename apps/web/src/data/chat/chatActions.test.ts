@@ -36,6 +36,7 @@ it('compares the upload target by revision and turn even when Observe republishe
   expect(sameUploadTarget(head, { ...head, title: 'New title' })).toBe(true)
   expect(sameUploadTarget(head, { ...head, headCommitIndex: 20n })).toBe(true)
   for (const changed of [{ revertClock: 3n }, { turnClock: 8n }, { canAppend: false }, { turnOpen: false },
+    { workspaceId: 'another' }, { workingDirectory: '/elsewhere' },
     { activeMessageId: 'other' }, { phase: 'cancelling' }, { model: 'different' }, { headCommitIndex: 18n }]) {
     expect(sameUploadTarget(head, { ...head, ...changed })).toBe(false)
   }

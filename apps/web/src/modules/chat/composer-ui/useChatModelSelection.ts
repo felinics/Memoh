@@ -55,7 +55,7 @@ export function useChatModelSelection(session: ChatSession, turn: ReturnType<typ
     ? models.find(model => model.providerId === selected.providerId && model.modelSlug === selected.model) ?? null
     : session.resume ? null : models.find(model => model.id === choice?.model_id) ?? models[0] ?? null
   const activeEffort = displayedEffort(selected ? selected.reasoningEffort ?? '' : choice?.reasoning_effort ?? '', activeModel?.reasoning)
-  const disabled = turn.busy || !!turn.stop || !!saved?.turnOpen
+  const disabled = saved ? !turn.canConfigure : turn.busy || !!turn.stop
 
   function selectModel(id: string, effort = '') {
     const model = models.find(entry => entry.id === id)
