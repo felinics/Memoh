@@ -281,6 +281,7 @@
   "about_installingUpdate": "正在重启…",
   "about_autoUpdateDescription": "后台下载，退出 Memoh 时自动安装",
   "about_autoUpdate": "自动更新",
+  "about_tagline": "开源多智能体平台",
   "about_updatesSection": "更新",
   "about_editionOss": "开源版",
   "v15_sessions_pending": "待处理",

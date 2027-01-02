@@ -72,6 +72,7 @@ func New(cfg Config, deps Dependencies) *Module {
 
 	baseMeta := sitepub.Meta{
 		Edition:          edition,
+		Version:          cfg.Version,
 		CellID:           cfg.CellID,
 		DefaultLocale:    defaultLocale,
 		SupportedLocales: supportedLocales,

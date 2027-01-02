@@ -41,7 +41,7 @@ func (h *Handler) RegisterPublic(reg *rpckit.ServiceRegistrar, router *httpkit.R
 	})
 }
 
-// GetSiteMeta returns public deployment edition, optional cell identifier, capabilities, locales, and error tracking config.
+// GetSiteMeta returns public deployment edition, build version, optional cell identifier, capabilities, locales, and error tracking config.
 func (h *Handler) GetSiteMeta(
 	ctx context.Context,
 	_ *sitev1.GetSiteMetaRequest,
@@ -52,6 +52,7 @@ func (h *Handler) GetSiteMeta(
 	}
 	resp := &sitev1.GetSiteMetaResponse{
 		Edition: meta.Edition,
+		Version: meta.Version,
 		CellId:  meta.CellID,
 		Capabilities: &sitev1.SiteCapabilities{
 			OpenSignup:                meta.Capabilities.OpenSignup,

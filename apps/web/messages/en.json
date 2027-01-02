@@ -281,6 +281,7 @@
   "about_installingUpdate": "Restarting…",
   "about_autoUpdateDescription": "Download in the background and install when Memoh quits.",
   "about_autoUpdate": "Automatic updates",
+  "about_tagline": "Open-source multi-agent platform",
   "about_updatesSection": "Updates",
   "about_editionOss": "Open source",
   "v15_sessions_pending": "Pending",

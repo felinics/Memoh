@@ -22,6 +22,7 @@ import (
 	iamspi "github.com/felinics/memoh/v2/server/domains/iam/spi"
 	sitepub "github.com/felinics/memoh/v2/server/domains/site/public"
 	"github.com/felinics/memoh/v2/server/kernel/apperr"
+	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/httpkit"
@@ -141,8 +142,12 @@ func TestSiteMetaErrorTrackingVisibilityAndFallbacks(t *testing.T) {
 	privateOnlyCfg.Telemetry.ClientSentryTunnel = "/_/t"
 	privateOnlyCfg.Telemetry.ClientReplaySessionSampleRate = 0.2
 	privateOnlyCfg.Telemetry.ClientReplayOnErrorSampleRate = 1.0
-	if meta := bootstrap.BuildSiteConfig(privateOnlyCfg); meta.ErrorTracking != nil {
+	meta := bootstrap.BuildSiteConfig(privateOnlyCfg)
+	if meta.ErrorTracking != nil {
 		t.Fatalf("expected ErrorTracking=nil when ClientSentryDSN is empty, got %+v", meta.ErrorTracking)
+	}
+	if meta.Version != buildinfo.ServiceVersion() {
+		t.Fatalf("Version without ErrorTracking = %q, want %q", meta.Version, buildinfo.ServiceVersion())
 	}
 
 	// Populated ClientSentryDSN advertises ErrorTrackingConfig (including Replay sample rates and optional tunnel) via SiteService.GetSiteMeta.

@@ -124,13 +124,13 @@ function loginSignal(signal?: AbortSignal, timeoutMs = 15_000): AbortSignal {
 }
 
 export async function fetchAuthConfig(signal?: AbortSignal) {
-  const { capabilities, edition, errorTracking } = await siteClient.getSiteMeta({}, { signal: loginSignal(signal) })
+  const { capabilities, edition, version } = await siteClient.getSiteMeta({}, { signal: loginSignal(signal) })
   if (!capabilities) throw new Error('Missing site capabilities')
   const methods = capabilities.authMethods
   const loginMethod: LoginMethod = methods.includes('password') && capabilities.primaryAuthMethod !== 'email_otp' ? 'password' : 'email'
   return {
     loginMethod, raw: { ...capabilities }, capabilities, methods, documents: capabilities.requiredLegalDocuments,
-    openSignup: capabilities.openSignup, edition, release: errorTracking?.release,
+    openSignup: capabilities.openSignup, edition, version,
   }
 }
 

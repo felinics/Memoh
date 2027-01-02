@@ -140,6 +140,8 @@ type CaptchaConfig struct {
 type Meta struct {
 	// Edition identifies the active distribution edition (e.g. "oss" or "cloud").
 	Edition string
+	// Version is the build version of the running server: a release tag, a commit SHA, or "dev".
+	Version string
 	// CellID optionally identifies the regional deployment cell (empty in standalone OSS mode).
 	CellID string
 	// Capabilities holds registration, authentication, and module feature discovery flags.

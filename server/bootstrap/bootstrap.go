@@ -24,6 +24,7 @@ import (
 	"github.com/felinics/memoh/v2/server/domains/workspace"
 	workspacespi "github.com/felinics/memoh/v2/server/domains/workspace/spi"
 	"github.com/felinics/memoh/v2/server/kernel/app"
+	"github.com/felinics/memoh/v2/server/kernel/buildinfo"
 	"github.com/felinics/memoh/v2/server/kernel/circuitbreaker"
 	"github.com/felinics/memoh/v2/server/kernel/db"
 	"github.com/felinics/memoh/v2/server/kernel/events"
@@ -355,6 +356,7 @@ func BuildSiteConfig(cfg APIConfig) site.Config {
 	}
 	return site.Config{
 		Edition:                   site.DefaultEdition,
+		Version:                   buildinfo.ServiceVersion(),
 		CellID:                    cfg.CellID,
 		DefaultLocale:             matcher.DefaultLocale(),
 		SupportedLocales:          matcher.SupportedLocales(),

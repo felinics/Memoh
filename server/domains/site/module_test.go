@@ -48,6 +48,7 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 		AllowTenantInviteSignup: true,
 	}
 	cfg := site.DefaultConfig()
+	cfg.Version = "v0.1.1-rc.1"
 	cfg.AuthMethods = []string{"email_otp", "passkey", "email_otp"}
 	cfg.Features = []string{"audit", "self_hosted"}
 	cfg.ErrorTracking = &sitepub.ErrorTrackingConfig{
@@ -118,6 +119,9 @@ func TestSiteModuleAnnotationsCapabilitiesFeaturesAndNoBillingEnabledField(t *te
 	msg := rpckittest.Must(t, resp, err)
 	if msg.GetEdition() != site.DefaultEdition {
 		t.Fatalf("Edition = %q, want %q", msg.GetEdition(), site.DefaultEdition)
+	}
+	if msg.GetVersion() != "v0.1.1-rc.1" {
+		t.Fatalf("Version = %q, want v0.1.1-rc.1", msg.GetVersion())
 	}
 	if msg.GetCellId() != "" {
 		t.Fatalf("CellId = %q, want empty in standalone OSS mode", msg.GetCellId())

@@ -281,6 +281,7 @@
   "about_installingUpdate": "再起動中…",
   "about_autoUpdateDescription": "バックグラウンドでダウンロードし、Memoh の終了時にインストールします。",
   "about_autoUpdate": "自動更新",
+  "about_tagline": "オープンソースのマルチエージェント プラットフォーム",
   "about_updatesSection": "アップデート",
   "about_editionOss": "オープンソース",
   "v15_sessions_pending": "対応待ち",

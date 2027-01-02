@@ -563,7 +563,7 @@ func (*GetSiteMetaRequest) Descriptor() ([]byte, []int) {
 	return file_memoh_site_v1_site_proto_rawDescGZIP(), []int{5}
 }
 
-// GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
+// GetSiteMetaResponse returns the deployment edition, build version, cell identifier, and enabled capabilities.
 type GetSiteMetaResponse struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	Edition          string                 `protobuf:"bytes,1,opt,name=edition,proto3" json:"edition,omitempty"`
@@ -573,8 +573,10 @@ type GetSiteMetaResponse struct {
 	SupportedLocales []string               `protobuf:"bytes,5,rep,name=supported_locales,json=supportedLocales,proto3" json:"supported_locales,omitempty"`
 	ErrorTracking    *ErrorTrackingConfig   `protobuf:"bytes,6,opt,name=error_tracking,json=errorTracking,proto3" json:"error_tracking,omitempty"`
 	Captcha          *CaptchaConfig         `protobuf:"bytes,7,opt,name=captcha,proto3" json:"captcha,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// version is the build version of the running server: a release tag, a commit SHA, or "dev".
+	Version       string `protobuf:"bytes,8,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetSiteMetaResponse) Reset() {
@@ -654,6 +656,13 @@ func (x *GetSiteMetaResponse) GetCaptcha() *CaptchaConfig {
 		return x.Captcha
 	}
 	return nil
+}
+
+func (x *GetSiteMetaResponse) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
 }
 
 // CliCatalogEntry describes one authorized CLI command or dynamic MCP surface entry.
@@ -885,7 +894,7 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\x18ProtectedProceduresEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\x14\n" +
-	"\x12GetSiteMetaRequest\"\xe4\x02\n" +
+	"\x12GetSiteMetaRequest\"\xfe\x02\n" +
 	"\x13GetSiteMetaResponse\x12\x18\n" +
 	"\aedition\x18\x01 \x01(\tR\aedition\x12\x17\n" +
 	"\acell_id\x18\x02 \x01(\tR\x06cellId\x12C\n" +
@@ -893,7 +902,8 @@ const file_memoh_site_v1_site_proto_rawDesc = "" +
 	"\x0edefault_locale\x18\x04 \x01(\tR\rdefaultLocale\x12+\n" +
 	"\x11supported_locales\x18\x05 \x03(\tR\x10supportedLocales\x12I\n" +
 	"\x0eerror_tracking\x18\x06 \x01(\v2\".memoh.site.v1.ErrorTrackingConfigR\rerrorTracking\x126\n" +
-	"\acaptcha\x18\a \x01(\v2\x1c.memoh.site.v1.CaptchaConfigR\acaptcha\"\xb6\x01\n" +
+	"\acaptcha\x18\a \x01(\v2\x1c.memoh.site.v1.CaptchaConfigR\acaptcha\x12\x18\n" +
+	"\aversion\x18\b \x01(\tR\aversion\"\xb6\x01\n" +
 	"\x0fCliCatalogEntry\x12\x12\n" +
 	"\x04path\x18\x01 \x03(\tR\x04path\x12\x14\n" +
 	"\x05group\x18\x02 \x01(\tR\x05group\x121\n" +

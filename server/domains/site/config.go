@@ -26,6 +26,8 @@ const (
 type Config struct {
 	// Edition identifies the deployment distribution (defaults to DefaultEdition).
 	Edition string `json:"edition"`
+	// Version is the build version of the running server.
+	Version string `json:"version,omitzero"`
 	// CellID optionally identifies the regional deployment cell; empty is valid in standalone OSS mode.
 	CellID string `json:"cell_id,omitzero"`
 	// DefaultLocale is the canonical default BCP-47 locale tag (defaults to en-US).

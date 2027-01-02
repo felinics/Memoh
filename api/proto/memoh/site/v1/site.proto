@@ -63,7 +63,7 @@ message CaptchaConfig {
 // GetSiteMetaRequest queries public deployment edition and capability metadata.
 message GetSiteMetaRequest {}
 
-// GetSiteMetaResponse returns the deployment edition, cell identifier, and enabled capabilities.
+// GetSiteMetaResponse returns the deployment edition, build version, cell identifier, and enabled capabilities.
 message GetSiteMetaResponse {
   string edition = 1;
   string cell_id = 2;
@@ -72,6 +72,8 @@ message GetSiteMetaResponse {
   repeated string supported_locales = 5;
   ErrorTrackingConfig error_tracking = 6;
   CaptchaConfig captcha = 7;
+  // version is the build version of the running server: a release tag, a commit SHA, or "dev".
+  string version = 8;
 }
 
 // CliCommandKind classifies an entry returned by SiteService.GetCliCatalog.

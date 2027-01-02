@@ -307,12 +307,9 @@ export function AboutCard({
   const displayVersion =
     desktopUpdate?.currentVersion
     || desktopUpdateInfo?.version
-    || (isSemverVersion(site?.release) ? site?.release : '')
+    || (isSemverVersion(site?.version) ? site?.version : '')
     || ''
   const versionBadge = formatVersionBadge(displayVersion, m) || editionLabel
-  const currentVersion = isSemverVersion(displayVersion) && versionBadge
-    ? m.about_currentVersion({ version: versionBadge })
-    : ''
 
   const resourceLinks = [
     {
@@ -408,13 +405,14 @@ export function AboutCard({
                 </Badge>
               )}
             </div>
+            <p className="mt-1 text-[13.5px] leading-[19px] text-ink-3">{m.about_tagline()}</p>
           </div>
 
-          {(currentVersion || desktopUpdatesBridge || serverConnectionBridge) && (
+          {(desktopUpdatesBridge || serverConnectionBridge) && (
             <SettingsSection cardClassName="rounded-[var(--phone-card-radius,16px)]">
-              {currentVersion && <SettingsRow first inset="left-4" label={currentVersion} />}
               {desktopUpdatesBridge && (
                 <SettingsRow
+                  first
                   inset="left-[50px]"
                   leading={
                     <span className="grid size-7 place-items-center text-ink-2">
@@ -439,6 +437,7 @@ export function AboutCard({
               )}
               {serverConnectionBridge && (
                 <SettingsRow
+                  first={!desktopUpdatesBridge}
                   inset="left-[50px]"
                   leading={
                     <span className="grid size-7 place-items-center text-ink-2">
@@ -510,10 +509,10 @@ export function AboutCard({
                       </Badge>
                     )}
                   </div>
+                  <p className="mt-0.5 text-[13px] leading-[18px] text-ink-3">{m.about_tagline()}</p>
                 </div>
               </div>
 
-              {currentVersion && <p className="mt-3 text-[13px] text-ink-3">{currentVersion}</p>}
               <div className="mt-4 flex flex-wrap gap-2">
                 {resourceLinks.map((link) => {
                   const Icon = link.icon

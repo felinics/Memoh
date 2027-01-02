@@ -21,6 +21,7 @@ const (
 func normalizeMeta(in sitepub.Meta) sitepub.Meta {
 	out := sitepub.Meta{
 		Edition:          strings.TrimSpace(in.Edition),
+		Version:          strings.TrimSpace(in.Version),
 		CellID:           strings.TrimSpace(in.CellID),
 		DefaultLocale:    strings.TrimSpace(in.DefaultLocale),
 		SupportedLocales: dedupOrderedStrings(in.SupportedLocales),
@@ -99,6 +100,7 @@ func mergeFeatures(base, extra []string) []string {
 func cloneMeta(m sitepub.Meta) sitepub.Meta {
 	cp := sitepub.Meta{
 		Edition:          m.Edition,
+		Version:          m.Version,
 		CellID:           m.CellID,
 		DefaultLocale:    m.DefaultLocale,
 		SupportedLocales: slices.Clone(m.SupportedLocales),
