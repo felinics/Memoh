@@ -331,8 +331,20 @@ func (u *daemonUpdater) recordStartupReceipt() {
 	if txID := selfupdate.FindPendingRestartTransaction(u.serviceDir, version); txID != "" {
 		_ = selfupdate.WriteHealthReceipt(u.serviceDir, txID, version)
 	}
-	selfupdate.CleanupCompleted(u.serviceDir)
-	selfupdate.CleanupStaleArtifacts(u.native)
+	serviceRoot, err := os.OpenRoot(u.serviceDir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = serviceRoot.Close() }()
+	// Acquire the nonblocking update lock so cleanup never races an in-flight
+	// updater transaction; skip cleanup when the lock is held.
+	_ = selfupdate.WithUpdateLock(serviceRoot, func() error {
+		selfupdate.CleanupCompleted(u.serviceDir)
+		if !selfupdate.HasActiveTransaction(u.serviceDir) {
+			selfupdate.CleanupStaleArtifacts(u.native)
+		}
+		return nil
+	})
 }
 
 func (u *daemonUpdater) startPeriodic(ctx context.Context) {

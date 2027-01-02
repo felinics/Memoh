@@ -24,20 +24,36 @@ const (
 	agentStateRunning        = "running"
 	darwinControlTimeout     = 10 * time.Second
 	darwinBootoutWaitTimeout = 10 * time.Second
+	darwinStartWaitTimeout   = 10 * time.Second
 	darwinBootoutPollInitial = 25 * time.Millisecond
 	darwinBootoutPollMax     = 200 * time.Millisecond
 )
 
+const (
+	instanceStillOld instanceObservation = iota
+	instanceConfirmedNew
+	instanceUnidentified
+)
+
 var (
-	errAgent     = errors.New("refusing to manage an unrecognized or modified LaunchAgent")
-	errLaunchctl = errors.New("launchctl operation failed; check the current GUI login and daemon status")
+	errAgent      = errors.New("refusing to manage an unrecognized or modified LaunchAgent")
+	errLaunchctl  = errors.New("launchctl operation failed; check the current GUI login and daemon status")
+	errNotRunning = errors.New("daemon LaunchAgent is not running")
 )
 
 type launchAgent struct {
-	launcher, plist, domain, launchctl string
-	controlTimeout, bootoutTimeout     time.Duration
-	bootoutPollInitial, bootoutPollMax time.Duration
+	launcher, plist, domain, launchctl           string
+	controlTimeout, bootoutTimeout, startTimeout time.Duration
+	bootoutPollInitial, bootoutPollMax           time.Duration
 }
+
+type launchState struct {
+	state string
+	pid   string
+	runs  string
+}
+
+type instanceObservation int
 
 func (a launchAgent) cmdControlTimeout() time.Duration {
 	return cmp.Or(a.controlTimeout, darwinControlTimeout)
@@ -45,6 +61,10 @@ func (a launchAgent) cmdControlTimeout() time.Duration {
 
 func (a launchAgent) bootoutWaitTimeout() time.Duration {
 	return cmp.Or(a.bootoutTimeout, darwinBootoutWaitTimeout)
+}
+
+func (a launchAgent) startWaitTimeout() time.Duration {
+	return cmp.Or(a.startTimeout, darwinStartWaitTimeout)
 }
 
 func (a launchAgent) bootoutInitialPoll() time.Duration {
@@ -225,7 +245,7 @@ func (a launchAgent) install(ctx context.Context, cmd Command) error {
 	if err != nil {
 		return err
 	}
-	state, err := a.state(ctx, p)
+	cur, err := a.printState(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -241,7 +261,7 @@ func (a launchAgent) install(ctx context.Context, cmd Command) error {
 	if !a.unchanged(p) || !a.safePaths(r) {
 		return errAgent
 	}
-	return a.start(ctx, p, state, cmd.action, fresh)
+	return a.start(ctx, p, cur, cmd.action, fresh)
 }
 
 func (a launchAgent) prepareInstallPlist(ctx context.Context, cmd Command, r registration) (agentPlist, error) {
@@ -280,32 +300,46 @@ func (a launchAgent) removePrior(ctx context.Context, p agentPlist) error {
 	return a.remove(ctx, p)
 }
 
-func (a launchAgent) start(ctx context.Context, p agentPlist, state, action string, fresh bool) error {
+func (a launchAgent) start(ctx context.Context, p agentPlist, cur launchState, action string, fresh bool) error {
 	var err error
-	switch state {
+	switch cur.state {
 	case "":
 		// RunAtLoad requests the initial start as well as subsequent logins.
 		return a.bootstrap(ctx, p, fresh)
 	case agentStateRunning:
 		if action == restart {
-			_, err = a.control(ctx, "kickstart", "-k", a.domain+"/"+agentLabel)
-			return err
+			if _, err = a.control(ctx, "kickstart", "-k", a.domain+"/"+agentLabel); err != nil {
+				return err
+			}
+			return a.waitForRunning(ctx, p, cur)
 		}
 		return nil
 	default:
 		// Never kill a running daemon on repeated registration.
-		_, err = a.control(ctx, "kickstart", a.domain+"/"+agentLabel)
+		if _, err = a.control(ctx, "kickstart", a.domain+"/"+agentLabel); err != nil {
+			return err
+		}
+		return a.waitForRunning(ctx, p, launchState{})
 	}
-	return err
 }
 
 func (a launchAgent) bootstrap(ctx context.Context, p agentPlist, fresh bool) error {
 	_, startErr := a.control(ctx, "bootstrap", a.domain, a.plist)
-	state, err := a.state(ctx, p)
+	waitCtx, cancel := context.WithTimeout(ctx, a.startWaitTimeout())
+	defer cancel()
+	cur, err := a.printState(waitCtx, p)
 	if err != nil {
-		return err
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, errAgent) || startErr != nil {
+			return err
+		}
+		// Transient print error after a successful bootstrap shares the same
+		// bounded startup wait budget.
+		return a.waitForRunningWithContext(ctx, waitCtx, p, launchState{})
 	}
-	if state == "" {
+	if cur.state == "" {
 		// Do not schedule a failed first install for the next login. Never
 		// roll back an existing file or an uncertain launchd operation.
 		if fresh {
@@ -315,7 +349,15 @@ func (a launchAgent) bootstrap(ctx context.Context, p agentPlist, fresh bool) er
 		}
 		return errLaunchctl
 	}
-	return startErr
+	if startErr != nil {
+		return startErr
+	}
+	if cur.state == agentStateRunning {
+		return a.verifyRunningWithinBudget(ctx, waitCtx, p)
+	}
+	// The service was loaded into launchd; do not delete the plist if it later
+	// fails to reach running or is unloaded externally.
+	return a.waitForRunningWithContext(ctx, waitCtx, p, launchState{})
 }
 
 func (a launchAgent) inspect(ctx context.Context, action string, prior snapshotMatch, stdout io.Writer) error {
@@ -325,7 +367,7 @@ func (a launchAgent) inspect(ctx context.Context, action string, prior snapshotM
 	}
 	if action == status {
 		if state != agentStateRunning {
-			return errors.New("daemon LaunchAgent is not running")
+			return errNotRunning
 		}
 		_, _ = fmt.Fprintln(stdout, agentLabel+": running")
 		return nil
@@ -406,6 +448,134 @@ func (a launchAgent) bootoutAndWait(ctx context.Context, p agentPlist) error {
 	return errLaunchctl
 }
 
+// Kickstart and bootstrap hand off process launch to launchd asynchronously;
+// launchctl print may briefly report transient states such as "spawn scheduled"
+// or "not running" before the new process enters "running". Poll observations
+// only (never re-issue kickstart/bootstrap), verifying plist and label ownership
+// on every step, and fail closed if the service unloads or never reaches running.
+// prior is non-empty for restart ("kickstart -k") when launchctl print reported
+// the pre-restart pid/runs, preventing a transient read of the still-exiting
+// previous process from being mistaken for the restarted instance.
+func (a launchAgent) waitForRunning(ctx context.Context, p agentPlist, prior launchState) error {
+	waitCtx, cancel := context.WithTimeout(ctx, a.startWaitTimeout())
+	defer cancel()
+	return a.waitForRunningWithContext(ctx, waitCtx, p, prior)
+}
+
+func (a launchAgent) waitForRunningWithContext(ctx, waitCtx context.Context, p agentPlist, prior launchState) error {
+	poll := a.bootoutInitialPoll()
+	sawTransition := false
+	unidentifiedRunning := false
+	for waitCtx.Err() == nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := a.verifyRunningWithinBudget(ctx, waitCtx, p); err != nil {
+			return err
+		}
+		done, err := a.pollRunningOnce(ctx, waitCtx, p, prior, &sawTransition, &unidentifiedRunning)
+		if done || err != nil {
+			return err
+		}
+		select {
+		case <-waitCtx.Done():
+		case <-time.After(poll):
+			poll = min(poll*2, a.bootoutMaxPoll())
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errNotRunning
+}
+
+func (a launchAgent) pollRunningOnce(
+	ctx, waitCtx context.Context,
+	p agentPlist,
+	prior launchState,
+	sawTransition, unidentifiedRunning *bool,
+) (bool, error) {
+	cur, stateErr := a.printState(waitCtx, p)
+	if err := ctx.Err(); err != nil {
+		return true, err
+	}
+	if errors.Is(stateErr, errAgent) {
+		return true, errAgent
+	}
+	if stateErr == nil {
+		if cur.state == "" {
+			return true, errNotRunning
+		}
+		if cur.state != agentStateRunning {
+			*sawTransition = true
+			*unidentifiedRunning = false
+			return false, nil
+		}
+		switch classifyRestartedInstance(prior, cur, *sawTransition) {
+		case instanceConfirmedNew:
+			return true, a.verifyRunningWithinBudget(ctx, waitCtx, p)
+		case instanceUnidentified:
+			// Neither pid nor runs was available before restart; require one
+			// subsequent running observation after a poll interval to catch an
+			// immediate teardown transition.
+			if *unidentifiedRunning {
+				return true, a.verifyRunningWithinBudget(ctx, waitCtx, p)
+			}
+			*unidentifiedRunning = true
+		default:
+			*unidentifiedRunning = false
+		}
+	}
+	return false, nil
+}
+
+func (a launchAgent) verifyRunningWithinBudget(ctx, waitCtx context.Context, p agentPlist) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if waitCtx.Err() != nil {
+		return errNotRunning
+	}
+	if err := a.verifyUnchanged(waitCtx, p); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return errNotRunning
+		}
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if waitCtx.Err() != nil {
+		return errNotRunning
+	}
+	return nil
+}
+
+func classifyRestartedInstance(prior, cur launchState, sawTransition bool) instanceObservation {
+	if prior.state == "" || sawTransition {
+		return instanceConfirmedNew
+	}
+	if prior.runs != "" && cur.runs != "" {
+		if cur.runs != prior.runs {
+			return instanceConfirmedNew
+		}
+		return instanceStillOld
+	}
+	if prior.pid != "" && cur.pid != "" {
+		if cur.pid != prior.pid {
+			return instanceConfirmedNew
+		}
+		return instanceStillOld
+	}
+	if prior.runs != "" || prior.pid != "" {
+		return instanceStillOld
+	}
+	return instanceUnidentified
+}
+
 // Only an explicit missing service means unloaded. A missing GUI domain,
 // permission failure or cancellation cannot establish that the label is free.
 func (a launchAgent) control(ctx context.Context, args ...string) (string, error) {
@@ -442,25 +612,37 @@ func (a launchAgent) missingService(text string) bool {
 // launchctl print is diagnostic text, not a stable API. Fail closed on unknown
 // layouts and never echo it: the dump can contain environment variables.
 func (a launchAgent) state(ctx context.Context, p agentPlist) (string, error) {
+	cur, err := a.printState(ctx, p)
+	if err != nil {
+		return "", err
+	}
+	return cur.state, nil
+}
+
+func (a launchAgent) printState(ctx context.Context, p agentPlist) (launchState, error) {
 	target := a.domain + "/" + agentLabel
 	text, err := a.control(ctx, "print", target)
 	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
+		return launchState{}, nil
 	}
 	if err != nil {
-		return "", err
+		return launchState{}, err
 	}
 	if p.info == nil || !strings.HasPrefix(text, target+" = {\n") ||
 		launchField(text, "path") != a.plist || launchField(text, "program") != a.launcher ||
 		strings.Count(text, "\n\targuments = ") != 1 ||
 		!strings.Contains(text, "\n\targuments = {\n\t\t"+strings.Join(p.argv, "\n\t\t")+"\n\t}\n") {
-		return "", errAgent
+		return launchState{}, errAgent
 	}
 	state := launchField(text, "state")
 	if state == "" {
-		return "", errAgent
+		return launchState{}, errAgent
 	}
-	return state, nil
+	return launchState{
+		state: state,
+		pid:   launchField(text, "pid"),
+		runs:  launchField(text, "runs"),
+	}, nil
 }
 
 func launchField(text, name string) string {

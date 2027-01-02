@@ -24,7 +24,11 @@ cd "${0%/*}"
 target=gui/501/ai.memoh.client
 plist="$PWD/Library/LaunchAgents/ai.memoh.client.plist"
 test -z "${MEMOH_TEST_UNTRUSTED_ENV+x}"
-printf '%s\n' "$1" >> calls
+if test "$1" = kickstart && test "${2:-}" = -k; then
+  printf 'kickstart -k\n' >> calls
+else
+  printf '%s\n' "$1" >> calls
+fi
 case "$1" in
   print)
     test "$#" = 2 && test "$2" = "$target" || exit 2
@@ -54,6 +58,21 @@ case "$1" in
       if test -e cancel_absent; then : > cancel_now; fi
       exit 113
     fi
+    if test -e starting; then
+      if test -e start_cancel; then : > cancel_now; fi
+      if test -e start_drift; then mv start_drift "$plist"; fi
+      if test -e start_foreign; then mv start_foreign loaded; rm -f starting; cat loaded; exit 0; fi
+      if test -e start_unloaded; then rm -f loaded starting; echo 'Could not find service "ai.memoh.client" in domain for user gui: 501' >&2; exit 113; fi
+      if test -e start_print_transient; then rm start_print_transient; echo private-value >&2; exit 5; fi
+      if test -e start_old_pid; then mv start_old_pid start_phase1; cat loaded; exit 0; fi
+      if test -e start_drop_fields; then mv start_drop_fields start_phase1; grep -vE '^\t(pid|runs) = ' loaded; exit 0; fi
+      if test -e start_same_runs_forever; then cat loaded; exit 0; fi
+      if test -e start_unidentified_then_transition; then mv start_unidentified_then_transition start_phase1; cat loaded; exit 0; fi
+      if test -e start_phase1; then mv start_phase1 start_phase2; sed 's/state = running/state = spawn scheduled/' running; exit 0; fi
+      if test -e start_phase2; then rm start_phase2 starting; cp running loaded; sed 's/state = running/state = not running/' running; exit 0; fi
+      if test -e start_never_running; then sed 's/state = running/state = spawn scheduled/' running; exit 0; fi
+      :
+    fi
     cat loaded ;;
   bootstrap)
     test "$#" = 3 && test "$2" = gui/501 && test "$3" = "$plist" && test ! -e loaded || exit 2
@@ -61,11 +80,62 @@ case "$1" in
     /usr/bin/plutil -lint -- "$plist"
     if test -e fail; then echo 'private-value' >&2; exit 5; fi
     rm -f exiting
-    cp running loaded ;;
+    if test -e bootstrap_delay; then
+      rm bootstrap_delay
+      : > starting
+      : > start_phase1
+      sed 's/state = running/state = spawn scheduled/' running > loaded
+    else
+      cp running loaded
+    fi ;;
   kickstart)
     if test "$2" = -k; then shift; fi
     test "$#" = 2 && test "$2" = "$target" && test -f loaded || exit 2
-    cp running loaded ;;
+    if test -e kickstart_fail; then echo 'private-value' >&2; exit 5; fi
+    if test -e kickstart_delay; then
+      rm kickstart_delay
+      : > starting
+      : > start_phase1
+      sed 's/state = running/state = spawn scheduled/' running > loaded
+    elif test -e kickstart_never; then
+      : > starting
+      : > start_never_running
+      sed 's/state = running/state = not running/' running > loaded
+    elif test -e kickstart_unloaded; then
+      : > starting
+      : > start_unloaded
+    elif test -e kickstart_drift; then
+      : > starting
+      if test -e start_drift_payload; then
+        mv start_drift_payload start_drift
+      else
+        printf '<plist version="1.0"><dict><key>Label</key><string>other</string></dict></plist>\n' > start_drift
+      fi
+    elif test -e kickstart_old_pid; then
+      rm kickstart_old_pid
+      : > starting
+      : > start_old_pid
+    elif test -e kickstart_drop_fields; then
+      rm kickstart_drop_fields
+      : > starting
+      : > start_drop_fields
+    elif test -e kickstart_same_runs_forever; then
+      : > starting
+      : > start_same_runs_forever
+    elif test -e kickstart_unidentified_transition; then
+      rm kickstart_unidentified_transition
+      : > starting
+      : > start_unidentified_then_transition
+    elif test -e kickstart_foreign; then
+      : > starting
+      sed 's|program = .*|program = /other/bin|' running > start_foreign
+    elif test -e kickstart_cancel; then
+      : > starting
+      : > start_never_running
+      : > start_cancel
+    else
+      cp running loaded
+    fi ;;
   bootout)
     if test "$2" = -k; then shift; fi
     test "$#" = 2 && test "$2" = "$target" && test -f loaded || exit 2
@@ -124,6 +194,7 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 		launchctl:          filepath.Join(root, "fake-launchctl"),
 		controlTimeout:     2 * time.Second,
 		bootoutTimeout:     250 * time.Millisecond,
+		startTimeout:       250 * time.Millisecond,
 		bootoutPollInitial: 5 * time.Millisecond,
 		bootoutPollMax:     20 * time.Millisecond,
 	}
@@ -152,6 +223,7 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 func TestLaunchAgentTimeoutDefaults(t *testing.T) {
 	var a launchAgent
 	if a.cmdControlTimeout() != 10*time.Second || a.bootoutWaitTimeout() != 10*time.Second ||
+		a.startWaitTimeout() != 10*time.Second ||
 		a.bootoutInitialPoll() != 25*time.Millisecond || a.bootoutMaxPoll() != 200*time.Millisecond {
 		t.Fatal("unexpected launchctl timeout or polling defaults")
 	}
@@ -1013,4 +1085,389 @@ func TestLaunchAgentInspectSnapshotReplacingAndUnregister(t *testing.T) {
 	if err != nil || foreignSnap.State != SnapshotForeign || !errors.Is(foreignSnap.Err, errAgent) {
 		t.Fatalf("inspectSnapshot(foreign) = (%+v, %v); want foreign/errAgent, nil", foreignSnap, err)
 	}
+}
+
+func TestLaunchAgentWaitForRunning(t *testing.T) {
+	ctx := t.Context()
+	bindAction := func(t *testing.T, args []string, action string) Command {
+		t.Helper()
+		cmd, err := Parse(register, args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.action = action
+		return cmd
+	}
+
+	t.Run("restart waits through spawn scheduled and not running then status passes", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 2 * time.Second
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_delay"), "")
+		writeAgentFile(t, filepath.Join(root, "start_print_transient"), "")
+		restartCmd := bindAction(t, args, restart)
+		if err = a.execute(ctx, restartCmd, io.Discard); err != nil {
+			t.Fatalf("restart during transient launchd startup failed: %v", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart -k\n"); got != 1 {
+			t.Fatalf("kickstart -k invocations = %d; want 1 (%q)", got, calls)
+		}
+		if got := strings.Count(calls, "print\n"); got < 5 {
+			t.Fatalf("expected bounded print polling through transient error/spawn scheduled/not running/running, got %q", calls)
+		}
+		var out bytes.Buffer
+		statusCmd, err := Parse("status", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, statusCmd, &out); err != nil || out.String() != agentLabel+": running\n" {
+			t.Fatalf("immediate status after restart = (%q, %v)", out.String(), err)
+		}
+	})
+
+	t.Run("restart waits past still-exiting old pid until new pid enters running", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 2 * time.Second
+		runningPath := filepath.Join(root, "running")
+		baseRunning := readAgentFile(t, runningPath)
+		oldRunning := strings.TrimSuffix(baseRunning, "}\n") + "\tpid = 19185\n\truns = 1\n}\n"
+		newRunning := strings.TrimSuffix(baseRunning, "}\n") + "\tpid = 27559\n\truns = 2\n}\n"
+		writeAgentFile(t, runningPath, oldRunning)
+
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+
+		// Update running template to new PID while loaded still holds old PID 19185.
+		writeAgentFile(t, runningPath, newRunning)
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_old_pid"), "")
+		restartCmd := bindAction(t, args, restart)
+		if err = a.execute(ctx, restartCmd, io.Discard); err != nil {
+			t.Fatalf("restart waiting for old pid teardown failed: %v", err)
+		}
+		if loaded := readAgentFile(t, filepath.Join(root, "loaded")); !strings.Contains(loaded, "pid = 27559") {
+			t.Fatalf("expected waitForRunning to observe new pid 27559, loaded = %q", loaded)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart -k\n"); got != 1 {
+			t.Fatalf("kickstart -k invocations = %d; want 1 (%q)", got, calls)
+		}
+	})
+
+	t.Run("restart identity edge cases", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			oldFields string
+			newFields string
+			marker    string
+			wantToken string
+		}{
+			{
+				name:      "runs without pid waits for runs increment",
+				oldFields: "\truns = 1\n",
+				newFields: "\truns = 2\n",
+				marker:    "kickstart_old_pid",
+				wantToken: "runs = 2",
+			},
+			{
+				name:      "dropped pid/runs fields on first poll do not prematurely confirm",
+				oldFields: "\tpid = 19185\n\truns = 1\n",
+				newFields: "\tpid = 27559\n\truns = 2\n",
+				marker:    "kickstart_drop_fields",
+				wantToken: "pid = 27559",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				a, args, root := agentFixture(t)
+				a.startTimeout = 2 * time.Second
+				runningPath := filepath.Join(root, "running")
+				base := readAgentFile(t, runningPath)
+				writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+tc.oldFields+"}\n")
+				reg, err := Parse("register", args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = a.execute(ctx, reg, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+tc.newFields+"}\n")
+				writeAgentFile(t, filepath.Join(root, "calls"), "")
+				writeAgentFile(t, filepath.Join(root, tc.marker), "")
+				if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+					t.Fatalf("%s failed: %v", tc.name, err)
+				}
+				if loaded := readAgentFile(t, filepath.Join(root, "loaded")); !strings.Contains(loaded, tc.wantToken) {
+					t.Fatalf("%s: loaded missing %q:\n%s", tc.name, tc.wantToken, loaded)
+				}
+			})
+		}
+
+		t.Run("reused pid without runs succeeds after observing non-running transition", func(t *testing.T) {
+			a, args, root := agentFixture(t)
+			a.startTimeout = 2 * time.Second
+			runningPath := filepath.Join(root, "running")
+			base := readAgentFile(t, runningPath)
+			samePID := strings.TrimSuffix(base, "}\n") + "\tpid = 19185\n}\n"
+			writeAgentFile(t, runningPath, samePID)
+			reg, err := Parse("register", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.execute(ctx, reg, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			writeAgentFile(t, filepath.Join(root, "calls"), "")
+			writeAgentFile(t, filepath.Join(root, "kickstart_old_pid"), "")
+			if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+				t.Fatalf("reused pid after transition should succeed, got %v", err)
+			}
+			if got := strings.Count(readAgentFile(t, filepath.Join(root, "calls")), "print\n"); got < 5 {
+				t.Fatalf("expected polling past stale pid + transition, got %d prints", got)
+			}
+		})
+
+		t.Run("new pid with missing runs confirms immediately without intermediate transition", func(t *testing.T) {
+			a, args, root := agentFixture(t)
+			a.startTimeout = 2 * time.Second
+			runningPath := filepath.Join(root, "running")
+			base := readAgentFile(t, runningPath)
+			writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\tpid = 19185\n\truns = 1\n}\n")
+			reg, err := Parse("register", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.execute(ctx, reg, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			// New instance omits runs entirely and enters running with new PID 27559 without observable transition.
+			writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\tpid = 27559\n}\n")
+			writeAgentFile(t, filepath.Join(root, "calls"), "")
+			if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+				t.Fatalf("restart with new pid and missing runs failed: %v", err)
+			}
+			calls := readAgentFile(t, filepath.Join(root, "calls"))
+			if got := strings.Count(calls, "print\n"); got != 2 {
+				t.Fatalf("expected immediate confirmation on new pid (2 prints), got %q", calls)
+			}
+			if loaded := readAgentFile(t, filepath.Join(root, "loaded")); !strings.Contains(loaded, "pid = 27559") {
+				t.Fatalf("expected loaded pid = 27559, got %q", loaded)
+			}
+		})
+
+		t.Run("unidentified prior requires confirmation tick and catches delayed transition", func(t *testing.T) {
+			a, args, root := agentFixture(t)
+			a.startTimeout = 2 * time.Second
+			reg, err := Parse("register", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.execute(ctx, reg, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			writeAgentFile(t, filepath.Join(root, "calls"), "")
+			writeAgentFile(t, filepath.Join(root, "kickstart_unidentified_transition"), "")
+			if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+				t.Fatalf("unidentified prior delayed transition failed: %v", err)
+			}
+			if got := strings.Count(readAgentFile(t, filepath.Join(root, "calls")), "print\n"); got < 5 {
+				t.Fatalf("expected confirmation re-check to catch delayed transition, got %d prints", got)
+			}
+		})
+
+		t.Run("old instance with unchanged runs staying running fails closed on timeout", func(t *testing.T) {
+			a, args, root := agentFixture(t)
+			a.startTimeout = 120 * time.Millisecond
+			runningPath := filepath.Join(root, "running")
+			base := readAgentFile(t, runningPath)
+			writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\truns = 1\n}\n")
+			reg, err := Parse("register", args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = a.execute(ctx, reg, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			writeAgentFile(t, filepath.Join(root, "calls"), "")
+			writeAgentFile(t, filepath.Join(root, "kickstart_same_runs_forever"), "")
+			err = a.execute(ctx, bindAction(t, args, restart), io.Discard)
+			if !errors.Is(err, errNotRunning) {
+				t.Fatalf("stuck old instance err = %v; want errNotRunning", err)
+			}
+			if got := strings.Count(readAgentFile(t, filepath.Join(root, "calls")), "print\n"); got < 3 {
+				t.Fatalf("expected repeated bounded polling before timeout, got %d prints", got)
+			}
+		})
+	})
+
+	t.Run("start from non-running waits for running", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 2 * time.Second
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		loaded := strings.Replace(readAgentFile(t, filepath.Join(root, "running")), "state = running", "state = not running", 1)
+		writeAgentFile(t, filepath.Join(root, "loaded"), loaded)
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_delay"), "")
+		startCmd := bindAction(t, args, start)
+		if err = a.execute(ctx, startCmd, io.Discard); err != nil {
+			t.Fatalf("start from non-running failed: %v", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart\n"); got != 1 || strings.Contains(calls, "kickstart -k") {
+			t.Fatalf("start must call kickstart without -k exactly once, got %q", calls)
+		}
+		if got := strings.Count(calls, "print\n"); got < 4 {
+			t.Fatalf("start must poll until running, got %q", calls)
+		}
+		if curLoaded := readAgentFile(t, filepath.Join(root, "loaded")); !strings.Contains(curLoaded, "state = running") {
+			t.Fatalf("expected loaded state = running after start returned, got %q", curLoaded)
+		}
+	})
+
+	t.Run("bootstrap waits when launchd initially reports spawn scheduled", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 2 * time.Second
+		writeAgentFile(t, filepath.Join(root, "bootstrap_delay"), "")
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatalf("register during delayed bootstrap failed: %v", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "bootstrap\n"); got != 1 {
+			t.Fatalf("bootstrap invocations = %d; want 1 (%q)", got, calls)
+		}
+		if got := strings.Count(calls, "print\n"); got < 4 {
+			t.Fatalf("expected bounded print polling after bootstrap, got %q", calls)
+		}
+	})
+
+	t.Run("restart timeout when daemon never enters running fails closed", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 120 * time.Millisecond
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_never"), "")
+		restartCmd := bindAction(t, args, restart)
+		err = a.execute(ctx, restartCmd, io.Discard)
+		if !errors.Is(err, errNotRunning) {
+			t.Fatalf("restart never-running err = %v; want errNotRunning", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart -k\n"); got != 1 {
+			t.Fatalf("kickstart -k must never be retried, got %d (%q)", got, calls)
+		}
+		if got := strings.Count(calls, "print\n"); got < 3 {
+			t.Fatalf("expected multiple bounded observation polls before timeout, got %q", calls)
+		}
+	})
+
+	t.Run("restart fails immediately if service is unloaded during wait", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 2 * time.Second
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_unloaded"), "")
+		restartCmd := bindAction(t, args, restart)
+		err = a.execute(ctx, restartCmd, io.Discard)
+		if !errors.Is(err, errNotRunning) {
+			t.Fatalf("restart unloaded err = %v; want errNotRunning", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "print\n"); got != 2 {
+			t.Fatalf("unloaded service must fail on first post-kickstart observation without extra polls, got %q", calls)
+		}
+	})
+
+	t.Run("restart detects plist ownership drift and foreign label takeover", func(t *testing.T) {
+		for _, marker := range []string{"kickstart_drift", "kickstart_foreign"} {
+			t.Run(marker, func(t *testing.T) {
+				a, args, root := agentFixture(t)
+				a.startTimeout = 2 * time.Second
+				reg, err := Parse("register", args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = a.execute(ctx, reg, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				writeAgentFile(t, filepath.Join(root, marker), "")
+				restartCmd := bindAction(t, args, restart)
+				err = a.execute(ctx, restartCmd, io.Discard)
+				if !errors.Is(err, errAgent) {
+					t.Fatalf("%s err = %v; want errAgent", marker, err)
+				}
+			})
+		}
+	})
+
+	t.Run("restart honors context cancellation during wait", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		a.startTimeout = 5 * time.Second
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFile(t, filepath.Join(root, "kickstart_cancel"), "")
+		restartCmd := bindAction(t, args, restart)
+		baseCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		cancelCtx := cancelOnFile{Context: baseCtx, cancel: cancel, path: filepath.Join(root, "cancel_now")}
+		err = a.execute(cancelCtx, restartCmd, io.Discard) //nolint:contextcheck // cancelOnFile wraps baseCtx derived from t.Context().
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled restart err = %v; want context.Canceled", err)
+		}
+	})
+	t.Run("kickstart command failure fails closed without leaking stderr", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		writeAgentFile(t, filepath.Join(root, "kickstart_fail"), "")
+		restartCmd := bindAction(t, args, restart)
+		err = a.execute(ctx, restartCmd, io.Discard)
+		if !errors.Is(err, errLaunchctl) || strings.Contains(err.Error(), "private-value") {
+			t.Fatalf("kickstart fail err = %v; want errLaunchctl without private-value", err)
+		}
+	})
 }

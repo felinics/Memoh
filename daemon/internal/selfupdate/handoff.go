@@ -36,6 +36,13 @@ type GuardedActivation interface {
 	BeforeRollback(ctx context.Context, tx Transaction) error
 }
 
+// ServiceDefRollbackRestorer is an optional extension of HandoffDriver for
+// drivers that verify or restore the service definition themselves during
+// rollback instead of allowing an unconditional rename over tx.ServiceDefPath.
+type ServiceDefRollbackRestorer interface {
+	RestoreServiceDef(ctx context.Context, tx Transaction) error
+}
+
 // WithUpdateLock acquires the nonblocking per-installation update lock under
 // serviceRoot, executes fn while holding it, and releases it before returning.
 func WithUpdateLock(serviceRoot *os.Root, fn func() error) error {
@@ -317,7 +324,12 @@ func rollbackAndReport(
 	}
 
 	binErr := restoreBinaryAtomic(tx.Installation.Native, tx.BackupPath, tx.OldNativeDigest)
-	svcErr := restoreServiceDef(tx.ServiceDefPath, tx.ServiceBackup)
+	var svcErr error
+	if restorer, ok := driver.(ServiceDefRollbackRestorer); ok {
+		svcErr = restorer.RestoreServiceDef(rollbackCtx, *tx)
+	} else {
+		svcErr = restoreServiceDef(tx.ServiceDefPath, tx.ServiceBackup)
+	}
 	if binErr != nil || svcErr != nil {
 		persistRollbackRequired(serviceRoot, txDir, tx)
 		return fmt.Errorf("%s: %w", ErrCodeRollbackRequired, errors.Join(binErr, svcErr))

@@ -140,3 +140,52 @@ func TestDetachedTransactionRoundTripAndValidation(t *testing.T) {
 		t.Fatal("LoadTransaction accepted unknown JSON member")
 	}
 }
+
+func TestHasActiveTransaction(t *testing.T) {
+	serviceDir, txDir, tx, _ := prepareHandingOffTx(t)
+	for _, phase := range []string{PhaseHandingOff, PhaseRestarting, PhaseRollbackRequired} {
+		tx.Phase = phase
+		if err := SaveTransaction(txDir, tx); err != nil {
+			t.Fatal(err)
+		}
+		if !HasActiveTransaction(serviceDir) {
+			t.Fatalf("HasActiveTransaction(%s) = false; want true", phase)
+		}
+	}
+	for _, terminal := range []string{PhaseHealthy, PhaseRolledBack} {
+		tx.Phase = terminal
+		if err := SaveTransaction(txDir, tx); err != nil {
+			t.Fatal(err)
+		}
+		if HasActiveTransaction(serviceDir) {
+			t.Fatalf("HasActiveTransaction(%s) = true; want false", terminal)
+		}
+	}
+	// Corrupted transaction.json fails safe as active.
+	if err := os.WriteFile(filepath.Join(txDir, TransactionFile), []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasActiveTransaction(serviceDir) {
+		t.Fatal("HasActiveTransaction(corrupt tx) = false; want true")
+	}
+	// Restore valid terminal tx then clean up.
+	tx.Phase = PhaseHealthy
+	if err := SaveTransaction(txDir, tx); err != nil {
+		t.Fatal(err)
+	}
+	CleanupCompleted(serviceDir)
+	if HasActiveTransaction(serviceDir) {
+		t.Fatal("HasActiveTransaction(after cleanup) = true; want false")
+	}
+	// Missing update root dir is not active; unreadable/non-directory update root fails safe as active.
+	emptyDir := t.TempDir()
+	if HasActiveTransaction(emptyDir) {
+		t.Fatal("HasActiveTransaction(missing update dir) = true; want false")
+	}
+	if err := os.WriteFile(filepath.Join(emptyDir, UpdateDir), []byte("not-a-dir"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasActiveTransaction(emptyDir) {
+		t.Fatal("HasActiveTransaction(unreadable update root) = false; want true")
+	}
+}

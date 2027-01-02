@@ -410,6 +410,30 @@ func CleanupCompleted(serviceDir string) {
 	}
 }
 
+// HasActiveTransaction reports whether any update transaction directory under
+// serviceDir is still in progress (or requires manual rollback), so startup
+// cleanup does not delete backup binaries needed for rollback or recovery.
+func HasActiveTransaction(serviceDir string) bool {
+	updatePath := filepath.Join(serviceDir, UpdateDir)
+	entries, err := os.ReadDir(updatePath)
+	if err != nil {
+		return !errors.Is(err, os.ErrNotExist)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || !ValidTransactionID(entry.Name()) {
+			continue
+		}
+		tx, loadErr := LoadTransaction(filepath.Join(updatePath, entry.Name()))
+		if loadErr != nil {
+			return true
+		}
+		if tx.Phase != PhaseHealthy && tx.Phase != PhaseRolledBack {
+			return true
+		}
+	}
+	return false
+}
+
 // CleanupStaleArtifacts best-effort deletes leftover .memoh.<txID>.{new,old,prev}
 // files beside nativePath without touching any unrelated files.
 func CleanupStaleArtifacts(nativePath string) {
