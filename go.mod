@@ -6,7 +6,7 @@ require (
 	connectrpc.com/connect/v2 v2.2.0
 	connectrpc.com/grpcreflect/v2 v2.0.0
 	connectrpc.com/otelconnect v0.12.1
-	github.com/akazwz/webp v0.2.0
+	github.com/akazwz/webp v0.3.0
 	github.com/coder/websocket v1.8.17
 	github.com/coreos/go-oidc/v3 v3.22.0
 	github.com/creack/pty v1.1.24
