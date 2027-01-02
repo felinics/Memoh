@@ -178,7 +178,7 @@ func appendSingleTenantRows(
 	if err != nil {
 		return SeededTenant{}, err
 	}
-	t.users = append(t.users, []any{st.UserID, st.Email, st.Email, fmt.Sprintf("Bench User %d", idx), fmt.Sprintf("bench-u%05d", idx), "ACTIVE", "en-US", now, now})
+	t.users = append(t.users, []any{st.UserID, st.Email, st.Email, fmt.Sprintf("Bench User %d", idx), fmt.Sprintf("%s-u%05d", prefix, idx), "ACTIVE", "en-US", now, now})
 	t.tenants = append(t.tenants, []any{st.TenantID, st.Slug, fmt.Sprintf("Bench Tenant %d", idx), "ACTIVE", (*time.Time)(nil), st.UserID, now, now})
 	t.members = append(t.members, []any{st.TenantID, st.UserID, "OWNER", now})
 	t.sessions = append(t.sessions, []any{
