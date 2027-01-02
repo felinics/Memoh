@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"math"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"uuid"
@@ -237,7 +238,15 @@ func newWorkspaceServer(cfg rpckit.ServerConfig, deps InfraDeps, mod *workspace.
 	httpCfg.Addr = listener.Addr().String()
 	httpCfg.GRPCReflectionEnabled = false
 	handler := httpkit.InternalEdgeMiddleware(router, deps.Logger)
-	return &httpkit.ManagedServer{Name: "workspace_forwarding", Config: httpCfg, Listener: listener, Server: httpkit.NewHTTPServer(httpCfg, handler, false)}, nil
+	serverCfg := httpCfg
+	serverCfg.MaxBodyBytes = 0
+	wrapped := wrapForwardingHandler(handler, httpCfg.MaxBodyBytes)
+	srv := httpkit.NewHTTPServer(serverCfg, wrapped, false)
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetHTTP2(true)
+	srv.Protocols = &protocols
+	return &httpkit.ManagedServer{Name: "workspace_forwarding", Config: httpCfg, Listener: listener, Server: srv}, nil
 }
 
 func applyRegistrarMaxBodyBytes(reg *rpckit.ServiceRegistrar, maxBodyBytes int64) {

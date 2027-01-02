@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	_ sessionpub.ACPBridge               = (*Module)(nil)
-	_ sessionpub.ACPEnvironmentDirectory = (*Module)(nil)
+	_ sessionpub.ACPBridge                     = (*Module)(nil)
+	_ sessionpub.ACPEnvironmentDirectory       = (*Module)(nil)
+	_ sessionpub.MemberACPEnvironmentDirectory = (*Module)(nil)
 )
 
 // ListACPEnvironments lists registered tenant workspaces visible to the authenticated caller
@@ -26,10 +27,30 @@ func (m *Module) ListACPEnvironments(ctx context.Context) ([]sessionpub.ACPEnvir
 	if m == nil || m.registry == nil {
 		return []sessionpub.ACPEnvironmentSummary{}, nil
 	}
+	return m.collectACPEnvironments(ctx, func(pageCtx context.Context, token string) (pagination.PageResult[domain.WorkspaceInfo], error) {
+		return m.registry.ListWorkspaces(pageCtx, pagination.MaxPageSize, token)
+	})
+}
+
+// ListMemberACPEnvironments lists registered tenant workspaces visible to an explicit
+// verified tenant member (used by managed tool commands whose ctx carries a machine execution credential).
+func (m *Module) ListMemberACPEnvironments(ctx context.Context, tenantID, memberID uuid.UUID) ([]sessionpub.ACPEnvironmentSummary, error) {
+	if m == nil || m.registry == nil {
+		return []sessionpub.ACPEnvironmentSummary{}, nil
+	}
+	return m.collectACPEnvironments(ctx, func(pageCtx context.Context, token string) (pagination.PageResult[domain.WorkspaceInfo], error) {
+		return m.registry.ListMemberWorkspaces(pageCtx, tenantID, memberID, pagination.MaxPageSize, token)
+	})
+}
+
+func (m *Module) collectACPEnvironments(
+	ctx context.Context,
+	fetch func(context.Context, string) (pagination.PageResult[domain.WorkspaceInfo], error),
+) ([]sessionpub.ACPEnvironmentSummary, error) {
 	var out []sessionpub.ACPEnvironmentSummary
 	token := ""
 	for range 5 {
-		page, err := m.registry.ListWorkspaces(ctx, pagination.MaxPageSize, token)
+		page, err := fetch(ctx, token)
 		if err != nil {
 			return nil, err
 		}
@@ -38,7 +59,7 @@ func (m *Module) ListACPEnvironments(ctx context.Context) ([]sessionpub.ACPEnvir
 				continue
 			}
 			online := item.Environment.Availability == public.Online
-			supportsACP := online
+			supportsACP := online && item.SupportsACP
 			if m.link != nil {
 				_, targetErr := m.link.ActiveACPTarget(item.TenantID, item.ID)
 				switch {
@@ -68,7 +89,7 @@ func (m *Module) ListACPEnvironments(ctx context.Context) ([]sessionpub.ACPEnvir
 
 // OpenACP verifies active tenant membership and workspace registration before opening an ACP stdio bridge on the connected daemon.
 func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error) {
-	if m == nil || m.link == nil || m.processes == nil || m.processes.Base == nil {
+	if !m.canOpenACP() {
 		return nil, public.ErrWorkspaceOffline
 	}
 	if req.TenantID == uuid.Nil() || req.ActorID == uuid.Nil() || req.WorkspaceID.IsZero() {
@@ -82,9 +103,33 @@ func (m *Module) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest) (se
 	if err != nil {
 		return nil, err
 	}
-	opts := m.mintACPToolOptions(ctx, req, reg.AccessRevision)
-	opts.Access = shared.ForwardAccess{Tenant: req.TenantID, Principal: req.ActorID, Scope: caller, Revision: reg.AccessRevision}
-	return m.link.OpenACPWithTool(ctx, req, opts)
+	access := shared.ForwardAccess{Tenant: req.TenantID, Principal: req.ActorID, Scope: caller, Revision: reg.AccessRevision}
+	if m.link != nil {
+		_, targetErr := m.link.ActiveACPTarget(req.TenantID, req.WorkspaceID)
+		if !errors.Is(targetErr, public.ErrWorkspaceOffline) {
+			// The workspace is attached locally (either ACP-ready or explicitly unsupported).
+			// Never fall back to remote forwarding once local dispatch is chosen, because a
+			// post-write disconnect could otherwise re-execute the ACP command on another holder.
+			opts := m.mintACPToolOptions(ctx, req, reg.AccessRevision)
+			opts.Access = access
+			return m.link.OpenACPWithTool(ctx, req, opts)
+		}
+	}
+	if !m.canForwardACP(req) {
+		return nil, public.ErrWorkspaceOffline
+	}
+	return m.portalRoutes.OpenACP(ctx, req, access)
+}
+
+func (m *Module) canOpenACP() bool {
+	if m == nil || m.processes == nil || m.processes.Base == nil {
+		return false
+	}
+	return m.link != nil || (m.portalRoutes != nil && m.portalRoutes.Forwarding())
+}
+
+func (m *Module) canForwardACP(req sessionpub.ACPOpenRequest) bool {
+	return req.SessionID.IsZero() && m.portalRoutes != nil && m.portalRoutes.Forwarding()
 }
 
 // A worker has no login. ToolService verifies the execution and supplies its
@@ -99,7 +144,8 @@ func stdioCaller(ctx context.Context, req sessionpub.ACPOpenRequest) (domain.Cal
 	}
 	if ac.Plane == authctx.PlaneMachine && ac.CredentialKind == authctx.CredentialMachine &&
 		ac.ActorID != uuid.Nil() && ac.CredentialID == "tool:"+public.ExecutionIDFromUUID(ac.ActorID).String() &&
-		len(ac.Permissions) == 1 && ac.Permissions[0] == public.PermTool && req.SessionID.IsZero() {
+		len(ac.Permissions) == 1 && (ac.Permissions[0] == public.PermTool || ac.Permissions[0] == sessionpub.PermProvidersWrite) &&
+		req.SessionID.IsZero() {
 		return domain.Caller{MemberID: req.ActorID}, nil
 	}
 	if !ac.IsCustomerActor() || ac.ActorID != req.ActorID {

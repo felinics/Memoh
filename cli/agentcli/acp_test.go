@@ -18,6 +18,13 @@ func TestParseACPCommands(t *testing.T) {
 	if err != nil || req.Path != "acp client add" || req.Label != "Claude ACP" || req.Env != wsID || req.Command != "claude" || !slices.Equal(req.Args, []string{"--acp", "--stdio"}) || req.Model != "claude-sonnet-4-5" || !req.Probe || !req.HasSideEffects() {
 		t.Fatalf("acp client add = (%+v, %v)", req, err)
 	}
+	req, err = Parse(t.Context(), []string{"acp", "client", "add", "--name", "Claude ACP", "--env", wsID, "--command", "claude", "--probe", "--cwd", "subdir"})
+	if err != nil || !req.Probe || req.Cwd != "subdir" {
+		t.Fatalf("acp client add --probe --cwd = (%+v, %v)", req, err)
+	}
+	if _, badCwdErr := Parse(t.Context(), []string{"acp", "client", "add", "--name", "Claude ACP", "--env", wsID, "--command", "claude", "--cwd", "subdir"}); badCwdErr == nil {
+		t.Fatal("expected --cwd without --probe on acp client add to be rejected")
+	}
 	if _, badErr := Parse(t.Context(), []string{"acp", "client", "add", "--name", "Bad", "--env", "not-a-workspace", "--command", "claude"}); badErr == nil {
 		t.Fatal("expected invalid --env workspace ID to be rejected")
 	}

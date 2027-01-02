@@ -53,6 +53,7 @@ type Registration struct {
 type WorkspaceInfo struct {
 	Registration
 	Environment public.EnvironmentInfo
+	SupportsACP bool
 }
 
 // Caller identifies the member to recheck, not the credential acting for them.

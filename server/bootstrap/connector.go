@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1/forwardingv1connect"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/operations/v1/operationsv1connect"
 	"github.com/felinics/memoh/v2/server/clientconnector"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
@@ -133,6 +134,23 @@ func wrapConnectorHandler(next http.Handler, maxBodyBytes int64) http.Handler {
 			rc := http.NewResponseController(w)
 			ctx := clientconnector.WithOpenACPReadDeadline(r.Context(), rc.SetReadDeadline)
 			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		limited.ServeHTTP(w, r)
+	})
+}
+
+// Keep MaxBytesHandler intact for every unary holder route except exact HTTP/2
+// POST ForwardACP, which enforces per-frame limits and clears stream deadlines
+// only after mutual TLS, auth, and sealed init validation succeed.
+func wrapForwardingHandler(next http.Handler, maxBodyBytes int64) http.Handler {
+	limited := next
+	if maxBodyBytes > 0 {
+		limited = http.MaxBytesHandler(next, maxBodyBytes)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.ProtoMajor >= 2 && r.URL.Path == forwardingv1connect.HolderServiceForwardACPProcedure {
+			next.ServeHTTP(w, r)
 			return
 		}
 		limited.ServeHTTP(w, r)

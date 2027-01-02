@@ -27,6 +27,8 @@ const (
 	maxLineBytes       = 4 << 20
 	maxStderrTailBytes = 16 << 10
 	closeKillGrace     = 2 * time.Second
+	maxCanceledBridges = 256
+	canceledBridgeTTL  = 2 * time.Minute
 )
 
 // OpenSpec defines one external ACP subprocess launch (never interpreted through a shell).
@@ -80,9 +82,12 @@ type toolBridge struct {
 
 // Manager owns active ACP stdio child processes for one daemon boot.
 type Manager struct {
-	workDir string
-	mu      sync.Mutex
-	bridges map[string]*managedBridge
+	workDir        string
+	mu             sync.Mutex
+	bridges        map[string]*managedBridge
+	canceled       map[string]time.Time
+	generation     uint64
+	beforeRegister func(string)
 }
 
 type tailBuffer struct {
@@ -94,8 +99,9 @@ type tailBuffer struct {
 // NewManager constructs a Manager rooted at workDir.
 func NewManager(workDir string) *Manager {
 	return &Manager{
-		workDir: workDir,
-		bridges: make(map[string]*managedBridge),
+		workDir:  workDir,
+		bridges:  make(map[string]*managedBridge),
+		canceled: make(map[string]time.Time),
 	}
 }
 
@@ -114,7 +120,7 @@ func (m *Manager) Open(ctx context.Context, bridgeID string, spec OpenSpec, obs 
 	if bridgeID == "" || command == "" {
 		return errors.New("acp: bridge_id and command are required")
 	}
-	baseDir, err := m.reserveDir(bridgeID)
+	baseDir, gen, err := m.reserveDir(ctx, bridgeID)
 	if err != nil {
 		return err
 	}
@@ -126,7 +132,10 @@ func (m *Manager) Open(ctx context.Context, bridgeID string, spec OpenSpec, obs 
 	if err != nil {
 		return err
 	}
-	if err := m.registerBridge(mb); err != nil {
+	if m.beforeRegister != nil {
+		m.beforeRegister(bridgeID)
+	}
+	if err := m.registerBridge(ctx, mb, gen); err != nil {
 		abortStart(mb)
 		return err
 	}
@@ -157,9 +166,16 @@ func (m *Manager) Send(bridgeID, line string) error {
 
 // Close stops and removes one ACP subprocess bridge.
 func (m *Manager) Close(bridgeID string) error {
+	bridgeID = strings.TrimSpace(bridgeID)
+	if bridgeID == "" {
+		return nil
+	}
 	m.mu.Lock()
 	mb := m.bridges[bridgeID]
 	delete(m.bridges, bridgeID)
+	if mb == nil {
+		m.recordCanceledLocked(bridgeID)
+	}
 	m.mu.Unlock()
 	if mb == nil {
 		return nil
@@ -171,11 +187,13 @@ func (m *Manager) Close(bridgeID string) error {
 // CloseAll terminates all running ACP subprocesses.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
+	m.generation++
 	list := make([]*managedBridge, 0, len(m.bridges))
 	for id, mb := range m.bridges {
 		list = append(list, mb)
 		delete(m.bridges, id)
 	}
+	clear(m.canceled)
 	m.mu.Unlock()
 	for _, mb := range list {
 		stopBridge(mb)
@@ -201,23 +219,74 @@ func (m *Manager) LiveExecutionIDs() []string {
 	return ids
 }
 
-func (m *Manager) reserveDir(bridgeID string) (string, error) {
+func (m *Manager) reserveDir(ctx context.Context, bridgeID string) (string, uint64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, exists := m.bridges[bridgeID]; exists {
-		return "", fmt.Errorf("acp: bridge %q already exists", bridgeID)
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
 	}
-	return m.workDir, nil
+	if m.consumeCanceledLocked(bridgeID) {
+		return "", 0, context.Canceled
+	}
+	if _, exists := m.bridges[bridgeID]; exists {
+		return "", 0, fmt.Errorf("acp: bridge %q already exists", bridgeID)
+	}
+	return m.workDir, m.generation, nil
 }
 
-func (m *Manager) registerBridge(mb *managedBridge) error {
+func (m *Manager) registerBridge(ctx context.Context, mb *managedBridge, expectedGen uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.generation != expectedGen {
+		return context.Canceled
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if m.consumeCanceledLocked(mb.id) {
+		return context.Canceled
+	}
 	if _, dup := m.bridges[mb.id]; dup {
 		return fmt.Errorf("acp: bridge %q already exists", mb.id)
 	}
 	m.bridges[mb.id] = mb
 	return nil
+}
+
+func (m *Manager) recordCanceledLocked(bridgeID string) {
+	if m.canceled == nil {
+		m.canceled = make(map[string]time.Time)
+	}
+	now := time.Now()
+	cutoff := now.Add(-canceledBridgeTTL)
+	for id, ts := range m.canceled {
+		if ts.Before(cutoff) {
+			delete(m.canceled, id)
+		}
+	}
+	for len(m.canceled) >= maxCanceledBridges {
+		var oldestID string
+		var oldestTS time.Time
+		for id, ts := range m.canceled {
+			if oldestID == "" || ts.Before(oldestTS) {
+				oldestID, oldestTS = id, ts
+			}
+		}
+		if oldestID == "" {
+			break
+		}
+		delete(m.canceled, oldestID)
+	}
+	m.canceled[bridgeID] = now
+}
+
+func (m *Manager) consumeCanceledLocked(bridgeID string) bool {
+	ts, ok := m.canceled[bridgeID]
+	if !ok {
+		return false
+	}
+	delete(m.canceled, bridgeID)
+	return time.Since(ts) <= canceledBridgeTTL
 }
 
 func startSubprocess(ctx context.Context, bridgeID, command string, spec OpenSpec, dir string) (*managedBridge, io.ReadCloser, io.ReadCloser, error) {

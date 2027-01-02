@@ -200,6 +200,59 @@ func (s *Service) ListWorkspaces(ctx context.Context, size int32, token string) 
 	return page, nil
 }
 
+// ListMemberWorkspaces returns one page of workspaces visible to an explicit
+// verified tenant member without requiring a customer session on ctx.
+func (s *Service) ListMemberWorkspaces(
+	ctx context.Context,
+	tenantID, memberID uuid.UUID,
+	size int32,
+	token string,
+) (pagination.PageResult[domain.WorkspaceInfo], error) {
+	var page pagination.PageResult[domain.WorkspaceInfo]
+	if tenantID == uuid.Nil() || memberID == uuid.Nil() {
+		return page, shared.Forbidden()
+	}
+	size, err := pagination.ValidatePageSize(size, pagination.DefaultPageSize, pagination.MaxPageSize)
+	if err != nil {
+		return page, err
+	}
+	caller := domain.Caller{MemberID: memberID}
+	filter := pagination.NewFilterHasher().UUID("member", &caller.MemberID).Hex()
+	var registrations pagination.PageResult[domain.Registration]
+	err = s.AccessTx(ctx, tenantID, func(c context.Context, tx db.Tx) error {
+		if e := s.CheckMember(c, tx, tenantID, caller); e != nil {
+			return e
+		}
+		var e error
+		registrations, e = s.registrationPage(c, tx, tenantID, caller, filter, size, token)
+		return e
+	})
+	if err != nil {
+		return page, err
+	}
+	var observe []public.WorkspaceID
+	for _, w := range registrations.Items {
+		if s.canObserve(w) {
+			observe = append(observe, w.ID)
+		}
+	}
+	if len(observe) == 0 {
+		page.Items = make([]domain.WorkspaceInfo, len(registrations.Items))
+		for i, w := range registrations.Items {
+			page.Items[i] = workspaceInfo(w)
+		}
+	} else {
+		targets := s.machines.Machines(ctx, tenantID, observe)
+		page.Items, err = s.describePageForCaller(ctx, tenantID, caller, registrations.Items, targets)
+		if err != nil {
+			return pagination.PageResult[domain.WorkspaceInfo]{}, err
+		}
+	}
+	page.NextPageToken, page.PrevPageToken = registrations.NextPageToken, registrations.PrevPageToken
+	page.NeedsFirstPageFallback = registrations.NeedsFirstPageFallback
+	return page, nil
+}
+
 func (s *Service) readWorkspace(ctx context.Context, in GetWorkspaceInput) (domain.Registration, error) {
 	caller, err := shared.Caller(ctx, in.TenantID)
 	if err != nil {
@@ -281,13 +334,17 @@ func (s *Service) describePage(ctx context.Context, tenant uuid.UUID, records []
 	if err != nil {
 		return nil, err
 	}
+	return s.describePageForCaller(ctx, tenant, caller, records, targets)
+}
+
+func (s *Service) describePageForCaller(ctx context.Context, tenant uuid.UUID, caller domain.Caller, records []domain.Registration, targets map[public.WorkspaceID]shared.Machine) ([]domain.WorkspaceInfo, error) {
 	ids := make([]uuid.UUID, len(records))
 	for i, w := range records {
 		ids[i] = w.ID.UUID()
 	}
 	items := make([]domain.WorkspaceInfo, 0, len(records))
 	var visible []int
-	err = s.AccessTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
+	err := s.AccessTx(ctx, tenant, func(c context.Context, tx db.Tx) error {
 		items = items[:0]
 		visible = visible[:0]
 		if e := s.CheckMember(c, tx, tenant, caller); e != nil {
@@ -348,6 +405,7 @@ func (s *Service) verifyMachines(ctx context.Context, r db.Reader, tenant uuid.U
 			continue
 		}
 		item.Environment = target.Environment
+		item.SupportsACP = target.ACP
 	}
 	return nil
 }

@@ -24,6 +24,7 @@ type Machine struct {
 	Credential   domain.CredentialID
 	Start, Epoch uint64
 	CLI          bool
+	ACP          bool
 	Environment  public.EnvironmentInfo
 }
 

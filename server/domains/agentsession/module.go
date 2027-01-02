@@ -217,7 +217,8 @@ func newProviderServices(resolved Config, deps Dependencies, st *store.Store) (*
 		ACPBridge:       deps.ACPBridge,
 		ACPEnvDirectory: acpDirectory(deps),
 
-		CheckWorkspaceBinding: deps.CheckWorkspaceBinding,
+		CheckWorkspaceBinding:       deps.CheckWorkspaceBinding,
+		CheckMemberWorkspaceBinding: deps.CheckMemberWorkspaceBinding,
 
 		FetchUpstreamCatalog: upstreamCatalogFetcher(keyring, resolved.AllowInsecureCustomBaseURL, wireExec),
 		FetchModelReference: func(ctx context.Context, wanted map[string]struct{}, source string) (domain.ReferenceResult, error) {
@@ -392,6 +393,7 @@ func configureOperators(m *Module, deps Dependencies, st *store.Store, turns *st
 		WithCursorSealer(deps.CursorSealer).
 		WithWorkspaceBindingCheck(deps.CheckWorkspaceBinding).
 		WithMemberWorkspaceBindingCheck(deps.CheckMemberWorkspaceBinding).
+		WithMediaStore(mediaStore).
 		WithManagedProviders(m.providerSvc).
 		WithManagedMCP(m.mcpSvc).
 		WithEventAwait(managedEvents, defaultAwaitAuthorizer(deps.TenantTx, st), deps.Now).

@@ -56,6 +56,7 @@ type holderReply struct {
 	Status      string
 	Environment public.EnvironmentInfo
 	CLI         bool
+	ACP         bool
 	Outcome     domain.WriteOutcome
 	Output      domain.OutputChunk
 	File        files.Result

@@ -73,7 +73,8 @@ type Dependencies struct {
 	Logger               *slog.Logger
 	Now                  func() time.Time
 
-	CheckWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
+	CheckWorkspaceBinding       func(context.Context, workspace.WorkspaceID) error
+	CheckMemberWorkspaceBinding func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error
 }
 
 // Service manages providers with tenant-isolated FORCE RLS transactions and AEAD secret encryption.
@@ -94,7 +95,8 @@ type Service struct {
 	usageMu           sync.RWMutex
 	usageCache        map[usageCacheKey]cachedACPUsage
 
-	checkWorkspaceBinding func(context.Context, workspace.WorkspaceID) error
+	checkWorkspaceBinding       func(context.Context, workspace.WorkspaceID) error
+	checkMemberWorkspaceBinding func(context.Context, uuid.UUID, uuid.UUID, workspace.WorkspaceID) error
 }
 
 type providerUpdate struct {
@@ -155,7 +157,8 @@ func New(opts Options, deps Dependencies) *Service {
 		now:               nowFn,
 		usageCache:        make(map[usageCacheKey]cachedACPUsage),
 
-		checkWorkspaceBinding: deps.CheckWorkspaceBinding,
+		checkWorkspaceBinding:       deps.CheckWorkspaceBinding,
+		checkMemberWorkspaceBinding: deps.CheckMemberWorkspaceBinding,
 	}
 }
 

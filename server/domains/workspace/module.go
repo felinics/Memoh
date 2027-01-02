@@ -517,7 +517,7 @@ func (m *Module) ForwardingHandler(reg *rpckit.ServiceRegistrar) http.Handler {
 	}
 	router := httpkit.NewRouter()
 	m.holder.RegisterInternal(reg, router)
-	return m.holder.Nodes.Authenticated(router)
+	return m.holder.Nodes.Authenticated(linktransport.WrapForwardACPHandler(router))
 }
 
 // RunBackground runs the Redis terminal watchdog on connector and combined hosts.
@@ -555,7 +555,8 @@ func (m *Module) assemble(cfg Config, deps Dependencies, base *shared.Base, glob
 	if m.nodes != nil {
 		table := routing.Table{Client: deps.Redis}
 		client = local.WithForwarder(table, &linktransport.Forwarder{
-			Base: base, Keyring: deps.Keyring, RouteCurrent: table.Current, Peers: m.nodes.Clients,
+			Base: base, Keyring: deps.Keyring, RouteCurrent: table.Current,
+			Peers: m.nodes.Clients, StreamPeers: m.nodes.StreamClients,
 		})
 		notifications = revocation.Notifier{Routes: table}
 	}

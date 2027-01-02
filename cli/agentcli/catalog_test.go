@@ -163,7 +163,7 @@ func TestHelpOnlyUsesDeclaredTokens(t *testing.T) {
 		},
 		{
 			[]string{"acp", "client", "add"},
-			"memoh acp client add --name NAME --env WORKSPACE_ID --command CMD [--arg ARG]... [--model MODEL] [--probe] [--scope user|tenant]\n",
+			"memoh acp client add --name NAME --env WORKSPACE_ID --command CMD [--arg ARG]... [--model MODEL] [--probe] [--cwd DIR] [--scope user|tenant]\n",
 		},
 		{
 			[]string{"acp", "client", "usage"},

@@ -138,7 +138,7 @@ func (s *Operator) managedProvider(ctx context.Context, caller op.ManagedAskCall
 		err = cancelErr
 	}
 	if err != nil {
-		isProbe := req.Path == managedProbe || req.Path == managedACPClientProbe
+		isProbe := req.Path == managedProbe || req.Path == managedACPClientProbe || (req.Path == managedACPClientAdd && req.Probe)
 		return nil, managedProviderFailure(err, isProbe)
 	}
 	return data, nil
@@ -337,13 +337,15 @@ func (s *Operator) runManagedACPAdd(ctx context.Context, caller op.ManagedAskCal
 	}
 	if req.Probe {
 		probed, probeErr := mgr.ProbeACPProvider(ctx, llm.ProbeACPProviderInput{
-			TenantID:   caller.TenantID,
-			ActorID:    caller.ActorID,
-			ProviderID: created.ID,
+			TenantID:         caller.TenantID,
+			ActorID:          caller.ActorID,
+			ProviderID:       created.ID,
+			WorkingDirectory: req.Cwd,
 		})
-		if probeErr == nil {
-			created = probed
+		if probeErr != nil {
+			return nil, probeErr
 		}
+		created = probed
 	}
 	return json.Marshal(managedACPClientView(created))
 }

@@ -73,3 +73,10 @@ type ACPEnvironmentDirectory interface {
 	// ListACPEnvironments returns registered workspaces visible to the authenticated caller.
 	ListACPEnvironments(ctx context.Context) ([]ACPEnvironmentSummary, error)
 }
+
+// MemberACPEnvironmentDirectory lists workspaces visible to an explicit verified tenant member
+// for managed execution contexts whose authctx holds a machine tool credential.
+type MemberACPEnvironmentDirectory interface {
+	// ListMemberACPEnvironments returns registered workspaces visible to memberID in tenantID.
+	ListMemberACPEnvironments(ctx context.Context, tenantID, memberID uuid.UUID) ([]ACPEnvironmentSummary, error)
+}

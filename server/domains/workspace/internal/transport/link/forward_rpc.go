@@ -10,6 +10,7 @@ import (
 
 	forwardingv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1"
 	"github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1/forwardingv1connect"
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/routing"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/process"
@@ -34,6 +35,7 @@ type Forwarder struct {
 	Keyring      *crypto.Keyring
 	RouteCurrent func(context.Context, uuid.UUID, public.WorkspaceID, shared.Route) bool
 	Peers        map[uuid.UUID]forwardingv1connect.HolderServiceClient
+	StreamPeers  map[uuid.UUID]forwardingv1connect.HolderServiceClient
 }
 
 // HolderRPC serves one holder on an explicitly configured internal listener.
@@ -41,6 +43,11 @@ type HolderRPC struct {
 	Nodes    *Nodes
 	Routes   routing.Table
 	Receiver HolderReceiver
+
+	// Optional test seams; nil in production (defaults to Routes.Lookup and Receiver.Executions.CheckLinkTarget).
+	routeLookup func(context.Context, uuid.UUID, public.WorkspaceID) (shared.Route, bool, error)
+	checkTarget func(context.Context, shared.ForwardAccess, shared.OperationTarget) (domain.Execution, error)
+	openBridge  func(context.Context, *serverConn, sessionpub.ACPOpenRequest, ACPToolOptions) (sessionpub.ACPSession, error)
 }
 
 // HasPeer checks the fixed peer list, not the workspace's current location.

@@ -103,16 +103,17 @@ type serverConn struct {
 	checkOnClose   bool
 	reason         atomic.Int32
 
-	fileSlots    chan struct{}
-	forwarded    callWindow
-	filePending  map[string]chan *linkv1.FileSystemReply
-	pendingMu    sync.Mutex
-	pending      map[string]chan *linkv1.CommandReply
-	probeMu      sync.Mutex
-	probePending map[string]chan []string
-	acpMu        sync.Mutex
-	acpPending   map[string]chan *linkv1.AcpAck
-	acpBridges   map[string]*acpStreamBridge
+	fileSlots      chan struct{}
+	forwarded      callWindow
+	filePending    map[string]chan *linkv1.FileSystemReply
+	pendingMu      sync.Mutex
+	pending        map[string]chan *linkv1.CommandReply
+	probeMu        sync.Mutex
+	probePending   map[string]chan []string
+	acpMu          sync.Mutex
+	acpPending     map[string]chan *linkv1.AcpAck
+	acpBridges     map[string]*acpStreamBridge
+	acpAccessCheck func(context.Context, shared.ForwardAccess) error
 }
 
 // NewService returns a daemon link transport service backed by registry.
@@ -326,6 +327,7 @@ func (c *serverConn) ProbeExecutors(ctx context.Context) ([]string, error) {
 			caps := c.Capabilities()
 			m := c.forwardRoute(c.service.Holder).Snapshot(c.entry.TenantID, c.entry.WorkspaceID, caps.Environment())
 			m.CLI = caps.SupportsCLI
+			m.ACP = caps.SupportsACP
 			_ = c.service.Routes.Advertise(callCtx, m)
 		}
 		return slices.Clone(clean), nil
@@ -610,6 +612,9 @@ func (c *serverConn) send(ctx context.Context, msg *linkv1.ConnectResponse) erro
 func (c *serverConn) sendOperation(ctx context.Context, msg *linkv1.ConnectResponse, op *operation) error {
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if msg.GetCommand() != nil || msg.GetFileRequest() != nil {
 		if err := c.beforeSend(ctx, op); err != nil {
 			return errors.Join(connections.ErrNotSent, err)

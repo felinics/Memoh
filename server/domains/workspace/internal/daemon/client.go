@@ -6,6 +6,7 @@ import (
 	"errors"
 	"uuid"
 
+	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	files "github.com/felinics/memoh/v2/server/domains/workspace/internal/service/filesystem"
@@ -50,6 +51,10 @@ type Client struct {
 
 type executorRefreshForwarder interface {
 	RefreshExecutors(context.Context, shared.Route, uuid.UUID, public.WorkspaceID) (shared.Machine, error)
+}
+
+type acpForwarder interface {
+	OpenACP(context.Context, shared.Route, public.WorkspaceID, shared.ForwardAccess, sessionpub.ACPOpenRequest) (sessionpub.ACPSession, error)
 }
 
 type destination struct {
@@ -101,6 +106,22 @@ func (d *Client) LookupRoute(ctx context.Context, tenant uuid.UUID, id public.Wo
 	return d.routes.Lookup(ctx, tenant, id)
 }
 
+// OpenACP opens a sessionless ACP bridge on the remote holding node selected from the route table.
+func (d *Client) OpenACP(ctx context.Context, req sessionpub.ACPOpenRequest, access shared.ForwardAccess) (sessionpub.ACPSession, error) {
+	if d == nil || d.routes == nil || d.remote == nil {
+		return nil, public.ErrWorkspaceOffline
+	}
+	fwd, ok := d.remote.(acpForwarder)
+	if !ok {
+		return nil, public.ErrWorkspaceOffline
+	}
+	route, found, err := d.routes.Lookup(ctx, req.TenantID, req.WorkspaceID)
+	if err != nil || !found || !route.ValidForward() || !d.remote.HasPeer(route.Holder) {
+		return nil, public.ErrWorkspaceOffline
+	}
+	return fwd.OpenACP(ctx, route, req.WorkspaceID, access, req)
+}
+
 // CurrentBoot pins the launch to the connection that reported its capabilities.
 func (d *Client) CurrentBoot(ctx context.Context, tenant uuid.UUID, id public.WorkspaceID) (process.Boot, error) {
 	dest, err := d.resolve(ctx, tenant, id)
@@ -140,6 +161,7 @@ func (d *Client) RefreshExecutors(ctx context.Context, tenant uuid.UUID, id publ
 		caps := dest.peer.Capabilities()
 		m := dest.route.Snapshot(tenant, id, caps.Environment())
 		m.CLI = caps.SupportsCLI
+		m.ACP = caps.SupportsACP
 		return m, nil
 	}
 	if refresher, ok := dest.remote.(executorRefreshForwarder); ok {
@@ -180,6 +202,7 @@ func (d *Client) Machines(ctx context.Context, tenant uuid.UUID, ids []public.Wo
 			caps := e.Peer.Capabilities()
 			m := e.Route().Snapshot(tenant, id, caps.Environment())
 			m.CLI = caps.SupportsCLI
+			m.ACP = caps.SupportsACP
 			machines[id] = m
 		} else if d.routes == nil || d.remote == nil {
 			machines[id] = shared.Machine{Tenant: tenant, Workspace: id, Environment: public.EnvironmentInfo{Availability: public.Offline}}
@@ -295,6 +318,7 @@ func (dest destination) machine(ctx context.Context, tenant uuid.UUID, id public
 		caps := dest.peer.Capabilities()
 		m := dest.route.Snapshot(tenant, id, caps.Environment())
 		m.CLI = caps.SupportsCLI
+		m.ACP = caps.SupportsACP
 		return m, nil
 	}
 	var m shared.Machine

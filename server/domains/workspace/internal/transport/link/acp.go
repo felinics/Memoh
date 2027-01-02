@@ -7,11 +7,13 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 	"uuid"
 
 	linkv1 "github.com/felinics/memoh/v2/api/gen/go/memoh/workspace/link/v1"
 	sessionpub "github.com/felinics/memoh/v2/server/domains/agentsession/public"
+	"github.com/felinics/memoh/v2/server/domains/workspace/internal/connections"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/domain"
 	"github.com/felinics/memoh/v2/server/domains/workspace/internal/service/shared"
 	"github.com/felinics/memoh/v2/server/domains/workspace/public"
@@ -20,6 +22,13 @@ import (
 const (
 	acpControlTimeout = 30 * time.Second
 	acpLineBufferSize = 256
+	// Brief grace window after caller cancellation so a healthy Link or in-flight
+	// access check aborts cleanly without closing the shared daemon connection.
+	acpSendCancelGrace = 100 * time.Millisecond
+
+	acpSendPending  int32 = 0
+	acpSendCanceled int32 = 1
+	acpSendWriting  int32 = 2
 )
 
 // ACPTarget describes the live connected daemon metadata used to bind an ACP subprocess.
@@ -78,10 +87,7 @@ func (b *acpStreamBridge) Close(ctx context.Context) error {
 	b.fail(io.EOF)
 	closeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	return b.conn.sendACPRequest(closeCtx, &linkv1.AcpRequest{
-		BridgeId: b.id,
-		Action:   &linkv1.AcpRequest_Close{Close: &linkv1.AcpClose{}},
-	})
+	return b.conn.sendACPCloseBounded(closeCtx, b.id)
 }
 
 func (b *acpStreamBridge) receive(ctx context.Context) (string, error) {
@@ -212,26 +218,71 @@ func (c *serverConn) openACP(ctx context.Context, req sessionpub.ACPOpenRequest,
 		Env:     slices.Clone(req.Env),
 	}
 	if c.caps.SupportsCLI && len(tool.ToolCredential) > 0 && tool.ExecutionID != "" {
-		cred := slices.Clone(tool.ToolCredential)
-		defer clear(cred)
-		openSpec.ToolCredential = cred
+		// Ownership of the cloned credential passes to the sending goroutine in
+		// sendACPFrameBounded, which zeroes it after sendACPFrame returns so an
+		// early caller return can never race with protobuf marshaling.
+		openSpec.ToolCredential = slices.Clone(tool.ToolCredential)
 		openSpec.ExecutionId = tool.ExecutionID
 	}
-	openErr := c.sendACPRequest(ctx, &linkv1.AcpRequest{
+	sent, openErr := c.sendACPRequestTracked(ctx, &linkv1.AcpRequest{
 		BridgeId: bridgeID,
 		Action:   &linkv1.AcpRequest_Open{Open: openSpec},
 	})
 	if openErr != nil {
 		c.removeACPBridge(bridgeID)
 		bridge.fail(openErr)
+		if sent && !c.Closed() {
+			// The daemon may have already spawned the child before ACK arrived or
+			// ctx canceled. Send a bounded AcpClose frame so the subprocess cannot leak.
+			closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			_ = c.sendACPCloseBounded(closeCtx, bridgeID)
+			cancelClose()
+		}
 		return nil, openErr
 	}
 	return bridge, nil
 }
 
-func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest) error {
+// sendACPCloseBounded writes an AcpClose frame bounded strictly by ctx so a
+// wedged underlying Link WebSocket write cannot block teardown indefinitely.
+// If the Link write stalls past ctx, closing the connection tears down the
+// daemon Link and causes the daemon to stop all bridges via CloseAll.
+func (c *serverConn) sendACPCloseBounded(ctx context.Context, bridgeID string) error {
 	if c.Closed() {
 		return public.ErrWorkspaceOffline
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- c.send(ctx, &linkv1.ConnectResponse{
+			Body: &linkv1.ConnectResponse_AcpRequest{
+				AcpRequest: &linkv1.AcpRequest{
+					BridgeId:  bridgeID,
+					RequestId: uuid.NewV7().String(),
+					Action:    &linkv1.AcpRequest_Close{Close: &linkv1.AcpClose{}},
+				},
+			},
+		})
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-c.done:
+		return public.ErrWorkspaceOffline
+	case <-ctx.Done():
+		c.Close(connections.CloseUnspecified)
+		return ctx.Err()
+	}
+}
+
+func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest) error {
+	_, err := c.sendACPRequestTracked(ctx, req)
+	return err
+}
+
+func (c *serverConn) sendACPRequestTracked(ctx context.Context, req *linkv1.AcpRequest) (bool, error) {
+	if c.Closed() {
+		clear(req.GetOpen().GetToolCredential())
+		return false, public.ErrWorkspaceOffline
 	}
 	reqID := uuid.NewV7().String()
 	req.RequestId = reqID
@@ -253,33 +304,72 @@ func (c *serverConn) sendACPRequest(ctx context.Context, req *linkv1.AcpRequest)
 			AcpRequest: req,
 		},
 	}
-	if err := c.sendACPFrame(ctx, msg, req); err != nil {
-		return err
-	}
-
 	callCtx := ctx
 	var cancel context.CancelFunc
 	if _, has := ctx.Deadline(); !has {
 		callCtx, cancel = context.WithTimeout(ctx, acpControlTimeout)
 		defer cancel()
 	}
+	if sent, err := c.sendACPFrameBounded(callCtx, msg, req); err != nil {
+		return sent, err
+	}
 	select {
 	case ack := <-ackCh:
 		if ack == nil {
-			return public.ErrWorkspaceOffline
+			return true, public.ErrWorkspaceOffline
 		}
 		if !ack.GetOk() {
 			msgText := ack.GetError()
 			if msgText == "" {
 				msgText = "acp request rejected by daemon"
 			}
-			return errors.New(msgText)
+			return false, errors.New(msgText)
 		}
-		return nil
+		return true, nil
 	case <-c.done:
-		return public.ErrWorkspaceOffline
+		return true, public.ErrWorkspaceOffline
 	case <-callCtx.Done():
-		return callCtx.Err()
+		return true, callCtx.Err()
+	}
+}
+
+func (c *serverConn) sendACPFrameBounded(ctx context.Context, msg *linkv1.ConnectResponse, req *linkv1.AcpRequest) (bool, error) {
+	sendDone := make(chan error, 1)
+	var sendState atomic.Int32
+	go func() {
+		defer clear(req.GetOpen().GetToolCredential())
+		sendDone <- c.sendACPFrame(ctx, msg, req, &sendState)
+	}()
+	select {
+	case err := <-sendDone:
+		return sendState.Load() == acpSendWriting, err
+	case <-c.done:
+		return sendState.Load() == acpSendWriting, public.ErrWorkspaceOffline
+	case <-ctx.Done():
+		// Atomically claim cancellation before stream.Send begins. If successful,
+		// sendACPFrame is guaranteed never to write this frame, so we return
+		// immediately without disturbing the shared daemon Link connection (even
+		// if another caller holds sendMu for a slow DB check).
+		if sendState.CompareAndSwap(acpSendPending, acpSendCanceled) {
+			return false, ctx.Err()
+		}
+		// sendACPFrame has already transitioned to acpSendWriting (inside stream.Send).
+		// Wait a brief grace window for the write to finish; only escalate to closing
+		// the shared Link if the underlying transport write remains genuinely wedged.
+		grace := time.NewTimer(acpSendCancelGrace)
+		defer grace.Stop()
+		select {
+		case sendErr := <-sendDone:
+			if sendErr != nil {
+				return true, sendErr
+			}
+			return true, ctx.Err()
+		case <-c.done:
+			return true, public.ErrWorkspaceOffline
+		case <-grace.C:
+			c.Close(connections.CloseUnspecified)
+			return true, ctx.Err()
+		}
 	}
 }
 
@@ -287,18 +377,27 @@ func (c *serverConn) checkACPAccess(ctx context.Context, access shared.ForwardAc
 	if c.entry == nil {
 		return public.ErrWorkspaceOffline
 	}
+	if c.acpAccessCheck != nil {
+		return c.acpAccessCheck(ctx, access)
+	}
 	_, err := c.checkTarget(ctx, access, shared.OperationTarget{Route: c.entry.Route()})
 	return err
 }
 
 // Opening a process and writing stdin require the same live access under
 // the send lock. Cleanup must still work when the member loses access.
-func (c *serverConn) sendACPFrame(ctx context.Context, msg *linkv1.ConnectResponse, req *linkv1.AcpRequest) error {
+func (c *serverConn) sendACPFrame(ctx context.Context, msg *linkv1.ConnectResponse, req *linkv1.AcpRequest, sendState *atomic.Int32) error {
 	if req.GetClose() != nil {
+		if sendState != nil && !sendState.CompareAndSwap(acpSendPending, acpSendWriting) {
+			return ctx.Err()
+		}
 		return c.send(ctx, msg)
 	}
 	c.sendMu.Lock()
 	defer c.sendMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.acpMu.Lock()
 	bridge := c.acpBridges[req.GetBridgeId()]
 	c.acpMu.Unlock()
@@ -307,6 +406,12 @@ func (c *serverConn) sendACPFrame(ctx context.Context, msg *linkv1.ConnectRespon
 	}
 	if err := c.checkACPAccess(ctx, bridge.access); err != nil {
 		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if sendState != nil && !sendState.CompareAndSwap(acpSendPending, acpSendWriting) {
+		return ctx.Err()
 	}
 	return c.stream.Send(msg)
 }

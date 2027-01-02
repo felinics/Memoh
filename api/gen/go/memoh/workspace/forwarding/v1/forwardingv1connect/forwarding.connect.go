@@ -28,6 +28,8 @@ const (
 	HolderServiceForwardSpawnProcedure = "/memoh.workspace.forwarding.v1.HolderService/ForwardSpawn"
 	// HolderServiceForwardCallProcedure is the procedure name of the HolderService's ForwardCall RPC.
 	HolderServiceForwardCallProcedure = "/memoh.workspace.forwarding.v1.HolderService/ForwardCall"
+	// HolderServiceForwardACPProcedure is the procedure name of the HolderService's ForwardACP RPC.
+	HolderServiceForwardACPProcedure = "/memoh.workspace.forwarding.v1.HolderService/ForwardACP"
 )
 
 var (
@@ -45,6 +47,13 @@ var (
 			Procedure:  HolderServiceForwardCallProcedure,
 		}
 	})
+	holderServiceForwardACPSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeBidi,
+			Schema:     v1.File_memoh_workspace_forwarding_v1_forwarding_proto.Services().ByName("HolderService").Methods().ByName("ForwardACP"),
+			Procedure:  HolderServiceForwardACPProcedure,
+		}
+	})
 )
 
 // HolderServiceClient is a client for the memoh.workspace.forwarding.v1.HolderService service.
@@ -53,12 +62,50 @@ type HolderServiceClient interface {
 	ForwardSpawn(context.Context, *v1.ForwardSpawnRequest) (*v1.ForwardSpawnResponse, error)
 	// ForwardCall never redirects or queues an operation for a later connection.
 	ForwardCall(context.Context, *v1.ForwardCallRequest) (*v1.ForwardCallResponse, error)
+	// ForwardACP relays a sessionless ACP stdio bridge to the pinned workspace holder.
+	ForwardACP(context.Context) (HolderServiceForwardACPClientStream, error)
 }
 
 // NewHolderServiceClient constructs a client for the memoh.workspace.forwarding.v1.HolderService
 // service. Multiple service clients may share a single connect.Client.
 func NewHolderServiceClient(client *connect.Client) HolderServiceClient {
 	return &holderServiceClient{client: client}
+}
+
+// HolderServiceForwardACPClientStream is the client stream for the HolderService's ForwardACP RPC.
+type HolderServiceForwardACPClientStream struct {
+	stream connect.ClientStream
+}
+
+// SendHeaders opens the stream and flushes the request headers without a message. The first Send or
+// Receive does this implicitly.
+func (s HolderServiceForwardACPClientStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a request message to the server.
+func (s HolderServiceForwardACPClientStream) Send(req *v1.ForwardACPRequest) error {
+	return s.stream.Send(req)
+}
+
+// CloseSend closes the request side of the stream.
+func (s HolderServiceForwardACPClientStream) CloseSend() error {
+	return s.stream.CloseSend()
+}
+
+// Receive returns the next response message from the server.
+func (s HolderServiceForwardACPClientStream) Receive() (*v1.ForwardACPResponse, error) {
+	var res v1.ForwardACPResponse
+	if err := s.stream.Receive(&res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+// Close releases the stream's resources. It is idempotent and is typically deferred to clean up a
+// stream abandoned before io.EOF.
+func (s HolderServiceForwardACPClientStream) Close() error {
+	return s.stream.Close()
 }
 
 // HolderServiceHandler is an implementation of the memoh.workspace.forwarding.v1.HolderService
@@ -68,6 +115,8 @@ type HolderServiceHandler interface {
 	ForwardSpawn(context.Context, *v1.ForwardSpawnRequest) (*v1.ForwardSpawnResponse, error)
 	// ForwardCall never redirects or queues an operation for a later connection.
 	ForwardCall(context.Context, *v1.ForwardCallRequest) (*v1.ForwardCallResponse, error)
+	// ForwardACP relays a sessionless ACP stdio bridge to the pinned workspace holder.
+	ForwardACP(context.Context, HolderServiceForwardACPServerStream) error
 }
 
 // RegisterHolderServiceHandler registers svc as the memoh.workspace.forwarding.v1.HolderService
@@ -77,7 +126,32 @@ func RegisterHolderServiceHandler(server *connect.Server, svc HolderServiceHandl
 	server.Register(
 		connect.Method{Spec: holderServiceForwardSpawnSpec(), Handler: adapter.forwardSpawn},
 		connect.Method{Spec: holderServiceForwardCallSpec(), Handler: adapter.forwardCall},
+		connect.Method{Spec: holderServiceForwardACPSpec(), Handler: adapter.forwardACP},
 	)
+}
+
+// HolderServiceForwardACPServerStream is the server stream for the HolderService's ForwardACP RPC.
+type HolderServiceForwardACPServerStream struct {
+	stream connect.ServerStream
+}
+
+// Receive returns the next request message from the client.
+func (s HolderServiceForwardACPServerStream) Receive() (*v1.ForwardACPRequest, error) {
+	var req v1.ForwardACPRequest
+	if err := s.stream.Receive(&req); err != nil {
+		return nil, err
+	}
+	return &req, nil
+}
+
+// SendHeaders flushes the response headers without a message. The first Send does this implicitly.
+func (s HolderServiceForwardACPServerStream) SendHeaders() error {
+	return s.stream.SendHeaders()
+}
+
+// Send sends a response message to the client.
+func (s HolderServiceForwardACPServerStream) Send(res *v1.ForwardACPResponse) error {
+	return s.stream.Send(res)
 }
 
 // UnimplementedHolderServiceHandler returns CodeUnimplemented from all methods.
@@ -89,6 +163,10 @@ func (UnimplementedHolderServiceHandler) ForwardSpawn(context.Context, *v1.Forwa
 
 func (UnimplementedHolderServiceHandler) ForwardCall(context.Context, *v1.ForwardCallRequest) (*v1.ForwardCallResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "memoh.workspace.forwarding.v1.HolderService.ForwardCall is not implemented")
+}
+
+func (UnimplementedHolderServiceHandler) ForwardACP(context.Context, HolderServiceForwardACPServerStream) error {
+	return connect.NewError(connect.CodeUnimplemented, "memoh.workspace.forwarding.v1.HolderService.ForwardACP is not implemented")
 }
 
 type holderServiceClient struct {
@@ -109,6 +187,14 @@ func (c *holderServiceClient) ForwardCall(ctx context.Context, req *v1.ForwardCa
 		return nil, err
 	}
 	return &res, nil
+}
+
+func (c *holderServiceClient) ForwardACP(ctx context.Context) (HolderServiceForwardACPClientStream, error) {
+	stream, err := c.client.CallClientStream(ctx, holderServiceForwardACPSpec())
+	if err != nil {
+		return HolderServiceForwardACPClientStream{}, err
+	}
+	return HolderServiceForwardACPClientStream{stream: stream}, nil
 }
 
 type holderServiceHandler struct{ svc HolderServiceHandler }
@@ -135,4 +221,8 @@ func (h holderServiceHandler) forwardCall(ctx context.Context, _ connect.Spec, s
 		return err
 	}
 	return stream.Send(res)
+}
+
+func (h holderServiceHandler) forwardACP(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	return h.svc.ForwardACP(ctx, HolderServiceForwardACPServerStream{stream: stream})
 }

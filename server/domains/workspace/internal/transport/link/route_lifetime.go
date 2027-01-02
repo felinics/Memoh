@@ -83,6 +83,7 @@ func (c *serverConn) maintainRoute(ctx context.Context, route shared.Route) {
 	caps := c.Capabilities()
 	machine := route.Snapshot(c.entry.TenantID, c.entry.WorkspaceID, caps.Environment())
 	machine.CLI = caps.SupportsCLI
+	machine.ACP = caps.SupportsACP
 	advertise := func() bool {
 		writeCtx, cancel := context.WithTimeout(ctx, routeTimeout)
 		defer cancel()

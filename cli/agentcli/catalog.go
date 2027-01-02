@@ -453,7 +453,7 @@ func providerCatalog(
 		{ProviderTest, write, []clikit.FlagSpec{required(provider), model}},
 		{acpEnvs, read, nil},
 		{acpClientList, read, []clikit.FlagSpec{scope, enabled, limit, page}},
-		{acpClientAdd, write, []clikit.FlagSpec{required(name), required(env), required(cmdFlag), arg, model, probe, scope}},
+		{acpClientAdd, write, []clikit.FlagSpec{required(name), required(env), required(cmdFlag), arg, model, probe, cwd, scope}},
 		{acpClientProbe, write, []clikit.FlagSpec{required(provider), cwd}},
 		{acpClientUsage, read, []clikit.FlagSpec{required(provider), cached, maxAge}},
 		{acpClientDelete, write, []clikit.FlagSpec{required(provider)}},

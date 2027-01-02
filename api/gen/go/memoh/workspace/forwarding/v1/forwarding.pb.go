@@ -610,7 +610,9 @@ type Reply struct {
 	//	*Reply_Failure
 	Result isReply_Result `protobuf_oneof:"result"`
 	// Negotiated command discovery, only present on environment probes.
-	Cli           bool `protobuf:"varint,5,opt,name=cli,proto3" json:"cli,omitempty"`
+	Cli bool `protobuf:"varint,5,opt,name=cli,proto3" json:"cli,omitempty"`
+	// Negotiated ACP bridge capability, only present on environment probes.
+	Acp           bool `protobuf:"varint,6,opt,name=acp,proto3" json:"acp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -691,6 +693,13 @@ func (x *Reply) GetFailure() string {
 func (x *Reply) GetCli() bool {
 	if x != nil {
 		return x.Cli
+	}
+	return false
+}
+
+func (x *Reply) GetAcp() bool {
+	if x != nil {
+		return x.Acp
 	}
 	return false
 }
@@ -819,6 +828,356 @@ func (x *ForwardCallResponse) GetSealedReply() *Sealed {
 	return nil
 }
 
+// ACPInit carries the sealed sessionless ACP bridge target and launch spec.
+// Managed CLI tool credentials are never minted or carried over HolderService.
+type ACPInit struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	ExpiresUnixMillis int64                  `protobuf:"varint,1,opt,name=expires_unix_millis,json=expiresUnixMillis,proto3" json:"expires_unix_millis,omitempty"`
+	CallId            string                 `protobuf:"bytes,2,opt,name=call_id,json=callId,proto3" json:"call_id,omitempty"`
+	TenantId          string                 `protobuf:"bytes,3,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Access            *Access                `protobuf:"bytes,4,opt,name=access,proto3" json:"access,omitempty"`
+	Directory         string                 `protobuf:"bytes,5,opt,name=directory,proto3" json:"directory,omitempty"`
+	Command           string                 `protobuf:"bytes,6,opt,name=command,proto3" json:"command,omitempty"`
+	Args              []string               `protobuf:"bytes,7,rep,name=args,proto3" json:"args,omitempty"`
+	Env               []string               `protobuf:"bytes,8,rep,name=env,proto3" json:"env,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ACPInit) Reset() {
+	*x = ACPInit{}
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ACPInit) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ACPInit) ProtoMessage() {}
+
+func (x *ACPInit) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ACPInit.ProtoReflect.Descriptor instead.
+func (*ACPInit) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ACPInit) GetExpiresUnixMillis() int64 {
+	if x != nil {
+		return x.ExpiresUnixMillis
+	}
+	return 0
+}
+
+func (x *ACPInit) GetCallId() string {
+	if x != nil {
+		return x.CallId
+	}
+	return ""
+}
+
+func (x *ACPInit) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ACPInit) GetAccess() *Access {
+	if x != nil {
+		return x.Access
+	}
+	return nil
+}
+
+func (x *ACPInit) GetDirectory() string {
+	if x != nil {
+		return x.Directory
+	}
+	return ""
+}
+
+func (x *ACPInit) GetCommand() string {
+	if x != nil {
+		return x.Command
+	}
+	return ""
+}
+
+func (x *ACPInit) GetArgs() []string {
+	if x != nil {
+		return x.Args
+	}
+	return nil
+}
+
+func (x *ACPInit) GetEnv() []string {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+type ForwardACPOpen struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Target        *Target                `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
+	SealedInit    *Sealed                `protobuf:"bytes,2,opt,name=sealed_init,json=sealedInit,proto3" json:"sealed_init,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForwardACPOpen) Reset() {
+	*x = ForwardACPOpen{}
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForwardACPOpen) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForwardACPOpen) ProtoMessage() {}
+
+func (x *ForwardACPOpen) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForwardACPOpen.ProtoReflect.Descriptor instead.
+func (*ForwardACPOpen) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ForwardACPOpen) GetTarget() *Target {
+	if x != nil {
+		return x.Target
+	}
+	return nil
+}
+
+func (x *ForwardACPOpen) GetSealedInit() *Sealed {
+	if x != nil {
+		return x.SealedInit
+	}
+	return nil
+}
+
+type ForwardACPRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*ForwardACPRequest_Open
+	//	*ForwardACPRequest_Line
+	//	*ForwardACPRequest_Close
+	Body          isForwardACPRequest_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForwardACPRequest) Reset() {
+	*x = ForwardACPRequest{}
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForwardACPRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForwardACPRequest) ProtoMessage() {}
+
+func (x *ForwardACPRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForwardACPRequest.ProtoReflect.Descriptor instead.
+func (*ForwardACPRequest) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ForwardACPRequest) GetBody() isForwardACPRequest_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *ForwardACPRequest) GetOpen() *ForwardACPOpen {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPRequest_Open); ok {
+			return x.Open
+		}
+	}
+	return nil
+}
+
+func (x *ForwardACPRequest) GetLine() string {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPRequest_Line); ok {
+			return x.Line
+		}
+	}
+	return ""
+}
+
+func (x *ForwardACPRequest) GetClose() bool {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPRequest_Close); ok {
+			return x.Close
+		}
+	}
+	return false
+}
+
+type isForwardACPRequest_Body interface {
+	isForwardACPRequest_Body()
+}
+
+type ForwardACPRequest_Open struct {
+	Open *ForwardACPOpen `protobuf:"bytes,1,opt,name=open,proto3,oneof"`
+}
+
+type ForwardACPRequest_Line struct {
+	Line string `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
+}
+
+type ForwardACPRequest_Close struct {
+	Close bool `protobuf:"varint,3,opt,name=close,proto3,oneof"`
+}
+
+func (*ForwardACPRequest_Open) isForwardACPRequest_Body() {}
+
+func (*ForwardACPRequest_Line) isForwardACPRequest_Body() {}
+
+func (*ForwardACPRequest_Close) isForwardACPRequest_Body() {}
+
+type ForwardACPResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Body:
+	//
+	//	*ForwardACPResponse_Ready
+	//	*ForwardACPResponse_Line
+	//	*ForwardACPResponse_Failure
+	Body          isForwardACPResponse_Body `protobuf_oneof:"body"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForwardACPResponse) Reset() {
+	*x = ForwardACPResponse{}
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForwardACPResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForwardACPResponse) ProtoMessage() {}
+
+func (x *ForwardACPResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForwardACPResponse.ProtoReflect.Descriptor instead.
+func (*ForwardACPResponse) Descriptor() ([]byte, []int) {
+	return file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ForwardACPResponse) GetBody() isForwardACPResponse_Body {
+	if x != nil {
+		return x.Body
+	}
+	return nil
+}
+
+func (x *ForwardACPResponse) GetReady() bool {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPResponse_Ready); ok {
+			return x.Ready
+		}
+	}
+	return false
+}
+
+func (x *ForwardACPResponse) GetLine() string {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPResponse_Line); ok {
+			return x.Line
+		}
+	}
+	return ""
+}
+
+func (x *ForwardACPResponse) GetFailure() string {
+	if x != nil {
+		if x, ok := x.Body.(*ForwardACPResponse_Failure); ok {
+			return x.Failure
+		}
+	}
+	return ""
+}
+
+type isForwardACPResponse_Body interface {
+	isForwardACPResponse_Body()
+}
+
+type ForwardACPResponse_Ready struct {
+	Ready bool `protobuf:"varint,1,opt,name=ready,proto3,oneof"`
+}
+
+type ForwardACPResponse_Line struct {
+	Line string `protobuf:"bytes,2,opt,name=line,proto3,oneof"`
+}
+
+type ForwardACPResponse_Failure struct {
+	Failure string `protobuf:"bytes,3,opt,name=failure,proto3,oneof"`
+}
+
+func (*ForwardACPResponse_Ready) isForwardACPResponse_Body() {}
+
+func (*ForwardACPResponse_Line) isForwardACPResponse_Body() {}
+
+func (*ForwardACPResponse_Failure) isForwardACPResponse_Body() {}
+
 // Only session starts need a second decision from the original authority.
 // The sealed binding already identifies the tenant, workspace and execution.
 type Spawn_ClientStart struct {
@@ -833,7 +1192,7 @@ type Spawn_ClientStart struct {
 
 func (x *Spawn_ClientStart) Reset() {
 	*x = Spawn_ClientStart{}
-	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[10]
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -845,7 +1204,7 @@ func (x *Spawn_ClientStart) String() string {
 func (*Spawn_ClientStart) ProtoMessage() {}
 
 func (x *Spawn_ClientStart) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[10]
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -903,7 +1262,7 @@ type Call_ClientPatch struct {
 
 func (x *Call_ClientPatch) Reset() {
 	*x = Call_ClientPatch{}
-	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[11]
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -915,7 +1274,7 @@ func (x *Call_ClientPatch) String() string {
 func (*Call_ClientPatch) ProtoMessage() {}
 
 func (x *Call_ClientPatch) ProtoReflect() protoreflect.Message {
-	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[11]
+	mi := &file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1024,23 +1383,49 @@ const file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc = "" +
 	"\vdispatch_id\x18\x03 \x01(\tR\n" +
 	"dispatchId\x12!\n" +
 	"\fworker_fence\x18\x04 \x01(\tR\vworkerFenceB\v\n" +
-	"\toperationJ\x04\b\x04\x10\x05\"\x87\x02\n" +
+	"\toperationJ\x04\b\x04\x10\x05\"\x99\x02\n" +
 	"\x05Reply\x12C\n" +
 	"\venvironment\x18\x01 \x01(\v2\x1f.memoh.workspace.v1.EnvironmentH\x00R\venvironment\x12A\n" +
 	"\acommand\x18\x02 \x01(\v2%.memoh.workspace.link.v1.CommandReplyH\x00R\acommand\x12>\n" +
 	"\x04file\x18\x03 \x01(\v2(.memoh.workspace.link.v1.FileSystemReplyH\x00R\x04file\x12\x1a\n" +
 	"\afailure\x18\x04 \x01(\tH\x00R\afailure\x12\x10\n" +
-	"\x03cli\x18\x05 \x01(\bR\x03cliB\b\n" +
+	"\x03cli\x18\x05 \x01(\bR\x03cli\x12\x10\n" +
+	"\x03acp\x18\x06 \x01(\bR\x03acpB\b\n" +
 	"\x06result\"\x9b\x01\n" +
 	"\x12ForwardCallRequest\x12=\n" +
 	"\x06target\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.TargetR\x06target\x12F\n" +
 	"\vsealed_call\x18\x02 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\n" +
 	"sealedCall\"_\n" +
 	"\x13ForwardCallResponse\x12H\n" +
-	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply2\x96\x02\n" +
+	"\fsealed_reply\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\vsealedReply\"\x8c\x02\n" +
+	"\aACPInit\x12.\n" +
+	"\x13expires_unix_millis\x18\x01 \x01(\x03R\x11expiresUnixMillis\x12\x17\n" +
+	"\acall_id\x18\x02 \x01(\tR\x06callId\x12\x1b\n" +
+	"\ttenant_id\x18\x03 \x01(\tR\btenantId\x12=\n" +
+	"\x06access\x18\x04 \x01(\v2%.memoh.workspace.forwarding.v1.AccessR\x06access\x12\x1c\n" +
+	"\tdirectory\x18\x05 \x01(\tR\tdirectory\x12\x18\n" +
+	"\acommand\x18\x06 \x01(\tR\acommand\x12\x12\n" +
+	"\x04args\x18\a \x03(\tR\x04args\x12\x10\n" +
+	"\x03env\x18\b \x03(\tR\x03env\"\x97\x01\n" +
+	"\x0eForwardACPOpen\x12=\n" +
+	"\x06target\x18\x01 \x01(\v2%.memoh.workspace.forwarding.v1.TargetR\x06target\x12F\n" +
+	"\vsealed_init\x18\x02 \x01(\v2%.memoh.workspace.forwarding.v1.SealedR\n" +
+	"sealedInit\"\x8e\x01\n" +
+	"\x11ForwardACPRequest\x12C\n" +
+	"\x04open\x18\x01 \x01(\v2-.memoh.workspace.forwarding.v1.ForwardACPOpenH\x00R\x04open\x12\x14\n" +
+	"\x04line\x18\x02 \x01(\tH\x00R\x04line\x12\x16\n" +
+	"\x05close\x18\x03 \x01(\bH\x00R\x05closeB\x06\n" +
+	"\x04body\"f\n" +
+	"\x12ForwardACPResponse\x12\x16\n" +
+	"\x05ready\x18\x01 \x01(\bH\x00R\x05ready\x12\x14\n" +
+	"\x04line\x18\x02 \x01(\tH\x00R\x04line\x12\x1a\n" +
+	"\afailure\x18\x03 \x01(\tH\x00R\afailureB\x06\n" +
+	"\x04body2\x95\x03\n" +
 	"\rHolderService\x12\x7f\n" +
 	"\fForwardSpawn\x122.memoh.workspace.forwarding.v1.ForwardSpawnRequest\x1a3.memoh.workspace.forwarding.v1.ForwardSpawnResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12|\n" +
-	"\vForwardCall\x121.memoh.workspace.forwarding.v1.ForwardCallRequest\x1a2.memoh.workspace.forwarding.v1.ForwardCallResponse\"\x06\x8a\xb5\x18\x02\b\x02\x1a\x06\x8a\xb5\x18\x02\b\x03BTZRgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1;forwardingv1b\x06proto3"
+	"\vForwardCall\x121.memoh.workspace.forwarding.v1.ForwardCallRequest\x1a2.memoh.workspace.forwarding.v1.ForwardCallResponse\"\x06\x8a\xb5\x18\x02\b\x02\x12}\n" +
+	"\n" +
+	"ForwardACP\x120.memoh.workspace.forwarding.v1.ForwardACPRequest\x1a1.memoh.workspace.forwarding.v1.ForwardACPResponse\"\x06\x8a\xb5\x18\x02\b\x02(\x010\x01\x1a\x06\x8a\xb5\x18\x02\b\x03BTZRgithub.com/felinics/memoh/v2/api/gen/go/memoh/workspace/forwarding/v1;forwardingv1b\x06proto3"
 
 var (
 	file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescOnce sync.Once
@@ -1054,7 +1439,7 @@ func file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescGZIP() []byte {
 	return file_memoh_workspace_forwarding_v1_forwarding_proto_rawDescData
 }
 
-var file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_memoh_workspace_forwarding_v1_forwarding_proto_goTypes = []any{
 	(*Target)(nil),               // 0: memoh.workspace.forwarding.v1.Target
 	(*Sealed)(nil),               // 1: memoh.workspace.forwarding.v1.Sealed
@@ -1066,41 +1451,51 @@ var file_memoh_workspace_forwarding_v1_forwarding_proto_goTypes = []any{
 	(*Reply)(nil),                // 7: memoh.workspace.forwarding.v1.Reply
 	(*ForwardCallRequest)(nil),   // 8: memoh.workspace.forwarding.v1.ForwardCallRequest
 	(*ForwardCallResponse)(nil),  // 9: memoh.workspace.forwarding.v1.ForwardCallResponse
-	(*Spawn_ClientStart)(nil),    // 10: memoh.workspace.forwarding.v1.Spawn.ClientStart
-	(*Call_ClientPatch)(nil),     // 11: memoh.workspace.forwarding.v1.Call.ClientPatch
-	(*v1.SpawnSpec)(nil),         // 12: memoh.workspace.link.v1.SpawnSpec
-	(*v1.Command)(nil),           // 13: memoh.workspace.link.v1.Command
-	(*v1.FileSystemRequest)(nil), // 14: memoh.workspace.link.v1.FileSystemRequest
-	(*v11.Environment)(nil),      // 15: memoh.workspace.v1.Environment
-	(*v1.CommandReply)(nil),      // 16: memoh.workspace.link.v1.CommandReply
-	(*v1.FileSystemReply)(nil),   // 17: memoh.workspace.link.v1.FileSystemReply
+	(*ACPInit)(nil),              // 10: memoh.workspace.forwarding.v1.ACPInit
+	(*ForwardACPOpen)(nil),       // 11: memoh.workspace.forwarding.v1.ForwardACPOpen
+	(*ForwardACPRequest)(nil),    // 12: memoh.workspace.forwarding.v1.ForwardACPRequest
+	(*ForwardACPResponse)(nil),   // 13: memoh.workspace.forwarding.v1.ForwardACPResponse
+	(*Spawn_ClientStart)(nil),    // 14: memoh.workspace.forwarding.v1.Spawn.ClientStart
+	(*Call_ClientPatch)(nil),     // 15: memoh.workspace.forwarding.v1.Call.ClientPatch
+	(*v1.SpawnSpec)(nil),         // 16: memoh.workspace.link.v1.SpawnSpec
+	(*v1.Command)(nil),           // 17: memoh.workspace.link.v1.Command
+	(*v1.FileSystemRequest)(nil), // 18: memoh.workspace.link.v1.FileSystemRequest
+	(*v11.Environment)(nil),      // 19: memoh.workspace.v1.Environment
+	(*v1.CommandReply)(nil),      // 20: memoh.workspace.link.v1.CommandReply
+	(*v1.FileSystemReply)(nil),   // 21: memoh.workspace.link.v1.FileSystemReply
 }
 var file_memoh_workspace_forwarding_v1_forwarding_proto_depIdxs = []int32{
 	2,  // 0: memoh.workspace.forwarding.v1.Spawn.access:type_name -> memoh.workspace.forwarding.v1.Access
-	12, // 1: memoh.workspace.forwarding.v1.Spawn.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
-	10, // 2: memoh.workspace.forwarding.v1.Spawn.client_start:type_name -> memoh.workspace.forwarding.v1.Spawn.ClientStart
+	16, // 1: memoh.workspace.forwarding.v1.Spawn.spec:type_name -> memoh.workspace.link.v1.SpawnSpec
+	14, // 2: memoh.workspace.forwarding.v1.Spawn.client_start:type_name -> memoh.workspace.forwarding.v1.Spawn.ClientStart
 	0,  // 3: memoh.workspace.forwarding.v1.ForwardSpawnRequest.target:type_name -> memoh.workspace.forwarding.v1.Target
 	1,  // 4: memoh.workspace.forwarding.v1.ForwardSpawnRequest.sealed_command:type_name -> memoh.workspace.forwarding.v1.Sealed
 	1,  // 5: memoh.workspace.forwarding.v1.ForwardSpawnResponse.sealed_reply:type_name -> memoh.workspace.forwarding.v1.Sealed
 	2,  // 6: memoh.workspace.forwarding.v1.Call.access:type_name -> memoh.workspace.forwarding.v1.Access
-	13, // 7: memoh.workspace.forwarding.v1.Call.command:type_name -> memoh.workspace.link.v1.Command
-	14, // 8: memoh.workspace.forwarding.v1.Call.file:type_name -> memoh.workspace.link.v1.FileSystemRequest
-	11, // 9: memoh.workspace.forwarding.v1.Call.client_patch:type_name -> memoh.workspace.forwarding.v1.Call.ClientPatch
-	15, // 10: memoh.workspace.forwarding.v1.Reply.environment:type_name -> memoh.workspace.v1.Environment
-	16, // 11: memoh.workspace.forwarding.v1.Reply.command:type_name -> memoh.workspace.link.v1.CommandReply
-	17, // 12: memoh.workspace.forwarding.v1.Reply.file:type_name -> memoh.workspace.link.v1.FileSystemReply
+	17, // 7: memoh.workspace.forwarding.v1.Call.command:type_name -> memoh.workspace.link.v1.Command
+	18, // 8: memoh.workspace.forwarding.v1.Call.file:type_name -> memoh.workspace.link.v1.FileSystemRequest
+	15, // 9: memoh.workspace.forwarding.v1.Call.client_patch:type_name -> memoh.workspace.forwarding.v1.Call.ClientPatch
+	19, // 10: memoh.workspace.forwarding.v1.Reply.environment:type_name -> memoh.workspace.v1.Environment
+	20, // 11: memoh.workspace.forwarding.v1.Reply.command:type_name -> memoh.workspace.link.v1.CommandReply
+	21, // 12: memoh.workspace.forwarding.v1.Reply.file:type_name -> memoh.workspace.link.v1.FileSystemReply
 	0,  // 13: memoh.workspace.forwarding.v1.ForwardCallRequest.target:type_name -> memoh.workspace.forwarding.v1.Target
 	1,  // 14: memoh.workspace.forwarding.v1.ForwardCallRequest.sealed_call:type_name -> memoh.workspace.forwarding.v1.Sealed
 	1,  // 15: memoh.workspace.forwarding.v1.ForwardCallResponse.sealed_reply:type_name -> memoh.workspace.forwarding.v1.Sealed
-	4,  // 16: memoh.workspace.forwarding.v1.HolderService.ForwardSpawn:input_type -> memoh.workspace.forwarding.v1.ForwardSpawnRequest
-	8,  // 17: memoh.workspace.forwarding.v1.HolderService.ForwardCall:input_type -> memoh.workspace.forwarding.v1.ForwardCallRequest
-	5,  // 18: memoh.workspace.forwarding.v1.HolderService.ForwardSpawn:output_type -> memoh.workspace.forwarding.v1.ForwardSpawnResponse
-	9,  // 19: memoh.workspace.forwarding.v1.HolderService.ForwardCall:output_type -> memoh.workspace.forwarding.v1.ForwardCallResponse
-	18, // [18:20] is the sub-list for method output_type
-	16, // [16:18] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	2,  // 16: memoh.workspace.forwarding.v1.ACPInit.access:type_name -> memoh.workspace.forwarding.v1.Access
+	0,  // 17: memoh.workspace.forwarding.v1.ForwardACPOpen.target:type_name -> memoh.workspace.forwarding.v1.Target
+	1,  // 18: memoh.workspace.forwarding.v1.ForwardACPOpen.sealed_init:type_name -> memoh.workspace.forwarding.v1.Sealed
+	11, // 19: memoh.workspace.forwarding.v1.ForwardACPRequest.open:type_name -> memoh.workspace.forwarding.v1.ForwardACPOpen
+	4,  // 20: memoh.workspace.forwarding.v1.HolderService.ForwardSpawn:input_type -> memoh.workspace.forwarding.v1.ForwardSpawnRequest
+	8,  // 21: memoh.workspace.forwarding.v1.HolderService.ForwardCall:input_type -> memoh.workspace.forwarding.v1.ForwardCallRequest
+	12, // 22: memoh.workspace.forwarding.v1.HolderService.ForwardACP:input_type -> memoh.workspace.forwarding.v1.ForwardACPRequest
+	5,  // 23: memoh.workspace.forwarding.v1.HolderService.ForwardSpawn:output_type -> memoh.workspace.forwarding.v1.ForwardSpawnResponse
+	9,  // 24: memoh.workspace.forwarding.v1.HolderService.ForwardCall:output_type -> memoh.workspace.forwarding.v1.ForwardCallResponse
+	13, // 25: memoh.workspace.forwarding.v1.HolderService.ForwardACP:output_type -> memoh.workspace.forwarding.v1.ForwardACPResponse
+	23, // [23:26] is the sub-list for method output_type
+	20, // [20:23] is the sub-list for method input_type
+	20, // [20:20] is the sub-list for extension type_name
+	20, // [20:20] is the sub-list for extension extendee
+	0,  // [0:20] is the sub-list for field type_name
 }
 
 func init() { file_memoh_workspace_forwarding_v1_forwarding_proto_init() }
@@ -1120,13 +1515,23 @@ func file_memoh_workspace_forwarding_v1_forwarding_proto_init() {
 		(*Reply_File)(nil),
 		(*Reply_Failure)(nil),
 	}
+	file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[12].OneofWrappers = []any{
+		(*ForwardACPRequest_Open)(nil),
+		(*ForwardACPRequest_Line)(nil),
+		(*ForwardACPRequest_Close)(nil),
+	}
+	file_memoh_workspace_forwarding_v1_forwarding_proto_msgTypes[13].OneofWrappers = []any{
+		(*ForwardACPResponse_Ready)(nil),
+		(*ForwardACPResponse_Line)(nil),
+		(*ForwardACPResponse_Failure)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc), len(file_memoh_workspace_forwarding_v1_forwarding_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   16,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

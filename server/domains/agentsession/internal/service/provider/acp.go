@@ -124,6 +124,9 @@ func (s *Service) runACPProbe(
 		Args:        acpCfg.Args,
 	})
 	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && (ae.Kind == apperr.KindPermissionDenied || ae.Kind == apperr.KindUnauthenticated || ae.Kind == apperr.KindNotFound) {
+			return acp.ProbeDetails{}, err
+		}
 		health := llm.ACPProbeHealthFailed
 		if errors.Is(err, workspace.ErrWorkspaceOffline) {
 			health = llm.ACPProbeHealthOffline
@@ -140,6 +143,9 @@ func (s *Service) runACPProbe(
 	}
 	details, err := acp.ProbeDetailed(probeCtx, sess, dir)
 	if err != nil {
+		if ae, ok := errors.AsType[*apperr.Error](err); ok && (ae.Kind == apperr.KindPermissionDenied || ae.Kind == apperr.KindUnauthenticated || ae.Kind == apperr.KindNotFound) {
+			return acp.ProbeDetails{}, err
+		}
 		finishedAt := s.now().UTC()
 		s.persistFailedACPProbeBestEffort(reqCtx, in.TenantID, in.ProviderID, acpCfg, llm.ACPProbeStatus{
 			Status:           llm.ACPProbeHealthFailed,
@@ -158,10 +164,7 @@ func (s *Service) ListACPEnvironments(ctx context.Context, tenantID uuid.UUID) (
 	if err := shared.AuthorizeProvider(ctx, tenantID, public.PermProvidersRead); err != nil {
 		return nil, err
 	}
-	if s.acpEnvDirectory == nil {
-		return []llm.ACPEnvironment{}, nil
-	}
-	envs, err := s.acpEnvDirectory.ListACPEnvironments(ctx)
+	envs, err := s.listACPEnvironments(ctx, tenantID)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +234,20 @@ func (s *Service) GetACPClientUsage(ctx context.Context, in llm.GetACPClientUsag
 
 func (s *Service) checkEnvironment(ctx context.Context, cfg llm.ProtocolConfig) error {
 	acpCfg, ok := cfg.(llm.ACPConfig)
-	if !ok || s.checkWorkspaceBinding == nil {
+	if !ok {
+		return nil
+	}
+	if tenantID, memberID, isManaged := managedProviderMember(ctx); isManaged {
+		if s.checkMemberWorkspaceBinding == nil {
+			return apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+		}
+		id, err := workspace.ParseWorkspaceID(acpCfg.EnvironmentID)
+		if err != nil {
+			return workspace.ErrNotFound()
+		}
+		return s.checkMemberWorkspaceBinding(ctx, tenantID, memberID, id)
+	}
+	if s.checkWorkspaceBinding == nil {
 		return nil
 	}
 	id, err := workspace.ParseWorkspaceID(acpCfg.EnvironmentID)
@@ -239,6 +255,35 @@ func (s *Service) checkEnvironment(ctx context.Context, cfg llm.ProtocolConfig) 
 		return workspace.ErrNotFound()
 	}
 	return s.checkWorkspaceBinding(ctx, id)
+}
+
+func (s *Service) listACPEnvironments(ctx context.Context, tenantID uuid.UUID) ([]public.ACPEnvironmentSummary, error) {
+	if s.acpEnvDirectory == nil {
+		return []public.ACPEnvironmentSummary{}, nil
+	}
+	if acTenantID, memberID, isManaged := managedProviderMember(ctx); isManaged {
+		if tenantID != uuid.Nil() && acTenantID != tenantID {
+			return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+		}
+		memberDir, ok := s.acpEnvDirectory.(public.MemberACPEnvironmentDirectory)
+		if !ok {
+			return nil, apperr.New(apperr.KindPermissionDenied, authctx.CodeForbidden, "workspace access denied")
+		}
+		return memberDir.ListMemberACPEnvironments(ctx, acTenantID, memberID)
+	}
+	return s.acpEnvDirectory.ListACPEnvironments(ctx)
+}
+
+func managedProviderMember(ctx context.Context) (uuid.UUID, uuid.UUID, bool) {
+	ac, ok := authctx.FromContext(ctx)
+	if !ok || ac.Plane != authctx.PlaneMachine || ac.CredentialKind != authctx.CredentialMachine {
+		return uuid.Nil(), uuid.Nil(), false
+	}
+	memberID := shared.ProviderActorFromContext(ctx)
+	if ac.TenantID == uuid.Nil() || memberID == uuid.Nil() {
+		return uuid.Nil(), uuid.Nil(), false
+	}
+	return ac.TenantID, memberID, true
 }
 
 func (s *Service) validateUsageInput(ctx context.Context, in llm.GetACPClientUsageInput) error {
@@ -342,7 +387,7 @@ func (s *Service) enrichProvidersEnvironments(ctx context.Context, items []llm.P
 	if !hasACP {
 		return items
 	}
-	envs, err := s.acpEnvDirectory.ListACPEnvironments(ctx)
+	envs, err := s.listACPEnvironments(ctx, items[0].TenantID)
 	if err != nil || len(envs) == 0 {
 		return items
 	}
@@ -397,6 +442,9 @@ func (s *Service) prepareACPProbeTarget(
 	wsID, err := workspace.ParseWorkspaceID(acpCfg.EnvironmentID)
 	if err != nil {
 		return llm.Provider{}, llm.ACPConfig{}, workspace.WorkspaceID{}, apperr.FieldError(llm.CodeProviderInvalidInput, "ACP environment_id must be a valid workspace ID", "acp.environment_id", apperr.ViolationInvalidFormat, "environment_id must reference a workspace")
+	}
+	if envErr := s.checkEnvironment(ctx, acpCfg); envErr != nil {
+		return llm.Provider{}, llm.ACPConfig{}, workspace.WorkspaceID{}, envErr
 	}
 	return current, acpCfg, wsID, nil
 }

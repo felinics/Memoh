@@ -64,6 +64,7 @@ func (call holderCall) successReply(reply holderReply) (*forwardingv1.Reply, err
 			return nil, process.ErrCommandUnreadable
 		}
 		body.Cli = reply.CLI
+		body.Acp = reply.ACP
 		body.Result = &forwardingv1.Reply_Environment{Environment: &workspacev1.Environment{
 			Availability: workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE,
 			Os:           e.OS, Arch: e.Arch, Files: e.Files, Process: e.Process, Pty: e.PTY,
@@ -129,10 +130,10 @@ func openReply(keys *crypto.Keyring, call holderCall, sealed *forwardingv1.Seale
 }
 
 func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error) {
-	if body.GetCli() && body.GetEnvironment() == nil {
+	if (body.GetCli() || body.GetAcp()) && body.GetEnvironment() == nil {
 		return holderReply{}, process.ErrCommandUnreadable
 	}
-	reply := holderReply{Status: "ok", CLI: body.GetCli()}
+	reply := holderReply{Status: "ok", CLI: body.GetCli(), ACP: body.GetAcp()}
 	switch result := body.GetResult().(type) {
 	case *forwardingv1.Reply_Failure:
 		if result.Failure != statusNotFound && holderErrors[result.Failure] == nil {
@@ -140,17 +141,11 @@ func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error
 		}
 		reply.Status = result.Failure
 	case *forwardingv1.Reply_Environment:
-		e := result.Environment
-		_, isProbe := call.Payload.(holderProbe)
-		_, isRefresh := call.Payload.(holderRefreshExecutors)
-		if (!isProbe && !isRefresh) || e.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
+		env, ok := call.decodeEnvironmentReply(result.Environment)
+		if !ok {
 			return holderReply{}, process.ErrCommandUnreadable
 		}
-		reply.Environment = public.EnvironmentInfo{
-			Availability: public.Online, OS: e.GetOs(), Arch: e.GetArch(), Files: e.GetFiles(), Process: e.GetProcess(), PTY: e.GetPty(),
-			ProcessInspection: e.GetProcessInspection(), OutputHistory: e.GetOutputHistory(),
-			Interpreters: strings.Join(sanitizeInterpreters(e.GetInterpreters()), ","),
-		}
+		reply.Environment = env
 	case *forwardingv1.Reply_File:
 		return call.fileReply(result.File)
 	case *forwardingv1.Reply_Command:
@@ -161,6 +156,19 @@ func (call holderCall) decodeReply(body *forwardingv1.Reply) (holderReply, error
 		return holderReply{}, process.ErrCommandUnreadable
 	}
 	return reply, nil
+}
+
+func (call holderCall) decodeEnvironmentReply(e *workspacev1.Environment) (public.EnvironmentInfo, bool) {
+	_, isProbe := call.Payload.(holderProbe)
+	_, isRefresh := call.Payload.(holderRefreshExecutors)
+	if (!isProbe && !isRefresh) || e.GetAvailability() != workspacev1.EnvironmentAvailability_ENVIRONMENT_AVAILABILITY_ONLINE {
+		return public.EnvironmentInfo{}, false
+	}
+	return public.EnvironmentInfo{
+		Availability: public.Online, OS: e.GetOs(), Arch: e.GetArch(), Files: e.GetFiles(), Process: e.GetProcess(), PTY: e.GetPty(),
+		ProcessInspection: e.GetProcessInspection(), OutputHistory: e.GetOutputHistory(),
+		Interpreters: strings.Join(sanitizeInterpreters(e.GetInterpreters()), ","),
+	}, true
 }
 
 func (reply *holderReply) decodeCommand(call holderCall, cmd *linkv1.CommandReply) bool {

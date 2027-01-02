@@ -18,15 +18,18 @@ import (
 )
 
 const (
-	statusConflict = "conflict"
-	statusNotFound = "not_found"
+	statusConflict    = "conflict"
+	statusNotFound    = "not_found"
+	statusOffline     = "offline"
+	statusUnsupported = "unsupported"
+	statusForbidden   = "forbidden"
 )
 
 var _ daemon.Forwarder = (*Forwarder)(nil)
 
 var holderErrors = map[string]error{
-	"offline": process.ErrNotConnected, "run_changed": process.ErrBootChanged,
-	"output_lost": public.ErrOutputLost, "unknown": public.ErrOutcomeUnknown, "unsupported": public.ErrUnsupported,
+	statusOffline: process.ErrNotConnected, "run_changed": process.ErrBootChanged,
+	"output_lost": public.ErrOutputLost, "unknown": public.ErrOutcomeUnknown, statusUnsupported: public.ErrUnsupported,
 	"limit": public.ErrFileLimit, "io": public.ErrFileIO, "absent": fs.ErrNotExist, "exists": fs.ErrExist, "denied": fs.ErrPermission, "invalid": fs.ErrInvalid,
 }
 
@@ -55,6 +58,7 @@ func (s Forwarder) probe(ctx context.Context, route shared.Route, workspace publ
 	}
 	m := route.Snapshot(access.Tenant, workspace, reply.Environment)
 	m.CLI = reply.CLI
+	m.ACP = reply.ACP
 	return m, nil
 }
 
@@ -73,6 +77,7 @@ func (s Forwarder) RefreshExecutors(ctx context.Context, route shared.Route, ten
 	}
 	m := route.Snapshot(access.Tenant, workspace, reply.Environment)
 	m.CLI = reply.CLI
+	m.ACP = reply.ACP
 	return m, nil
 }
 
@@ -256,6 +261,7 @@ func (c *serverConn) executeForward(ctx context.Context, t domain.Execution, cal
 		caps := c.Capabilities()
 		reply.Environment = caps.Environment()
 		reply.CLI = caps.SupportsCLI
+		reply.ACP = caps.SupportsACP
 	case holderRefreshExecutors:
 		if _, probeErr := c.ProbeExecutors(ctx); probeErr != nil {
 			err = probeErr
@@ -264,6 +270,7 @@ func (c *serverConn) executeForward(ctx context.Context, t domain.Execution, cal
 		caps := c.Capabilities()
 		reply.Environment = caps.Environment()
 		reply.CLI = caps.SupportsCLI
+		reply.ACP = caps.SupportsACP
 	case holderFile:
 		reply.File, err = c.fileCall(ctx, p.Request, call.operation(route, p.Request.AccessRevision))
 	case holderKill:

@@ -29,10 +29,11 @@ var errInvalidPeers = errors.New("workspace: invalid internal listener, node ide
 
 // Nodes owns the frozen trust set, not the host's listener lifecycle.
 type Nodes struct {
-	Listener   net.Listener
-	Clients    map[uuid.UUID]forwardingv1connect.HolderServiceClient
-	pins       map[string]uuid.UUID
-	transports []*http.Transport
+	Listener      net.Listener
+	Clients       map[uuid.UUID]forwardingv1connect.HolderServiceClient
+	StreamClients map[uuid.UUID]forwardingv1connect.HolderServiceClient
+	pins          map[string]uuid.UUID
+	transports    []*http.Transport
 }
 
 func privateAddress(addr netip.AddrPort) bool {
@@ -112,7 +113,10 @@ func newNodes(cfg spi.Forwarding, secret config.Secret, local netip.AddrPort) (*
 	if err != nil {
 		return nil, err
 	}
-	n := &Nodes{Clients: make(map[uuid.UUID]forwardingv1connect.HolderServiceClient)}
+	n := &Nodes{
+		Clients:       make(map[uuid.UUID]forwardingv1connect.HolderServiceClient),
+		StreamClients: make(map[uuid.UUID]forwardingv1connect.HolderServiceClient),
+	}
 	addresses := map[netip.AddrPort]bool{local: true}
 	for id, peer := range cfg.Peers {
 		if !privateAddress(peer.Address) || addresses[peer.Address] {
@@ -129,6 +133,7 @@ func newNodes(cfg spi.Forwarding, secret config.Secret, local netip.AddrPort) (*
 	listener.ClientAuth = tls.RequireAndVerifyClientCert
 	listener.ClientCAs = x509.NewCertPool()
 	listener.SessionTicketsDisabled = true
+	listener.NextProtos = []string{"h2", "http/1.1"}
 	n.pins = make(map[string]uuid.UUID, len(leaves))
 	for id, cert := range leaves {
 		n.pins[string(cert.Raw)] = id
@@ -201,4 +206,17 @@ func (n *Nodes) addClient(id uuid.UUID, address netip.AddrPort, identity tls.Cer
 	client := &http.Client{Transport: tr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	rpc := rpckit.NewClientWithInterceptors(client, cfg.BaseURL, []connect.ClientInterceptor{rpckit.NewClientInterceptor(cfg)})
 	n.Clients[id] = forwardingv1connect.NewHolderServiceClient(rpc)
+	streamTr := tr.Clone()
+	streamTr.DisableKeepAlives = false
+	streamTr.IdleConnTimeout = 90 * time.Second
+	protocols := new(http.Protocols)
+	protocols.SetHTTP2(true)
+	streamTr.Protocols = protocols
+	streamTr.TLSClientConfig.NextProtos = []string{"h2"}
+	n.transports = append(n.transports, streamTr)
+	streamClient := &http.Client{Transport: streamTr, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	streamCfg := cfg
+	streamCfg.DefaultCallTimeout = 0
+	streamRPC := rpckit.NewClientWithInterceptors(streamClient, streamCfg.BaseURL, []connect.ClientInterceptor{rpckit.NewClientInterceptor(streamCfg)})
+	n.StreamClients[id] = forwardingv1connect.NewHolderServiceClient(streamRPC)
 }

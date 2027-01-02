@@ -118,6 +118,8 @@ message Reply {
   }
   // Negotiated command discovery, only present on environment probes.
   bool cli = 5;
+  // Negotiated ACP bridge capability, only present on environment probes.
+  bool acp = 6;
 }
 
 message ForwardCallRequest {
@@ -127,6 +129,40 @@ message ForwardCallRequest {
 
 message ForwardCallResponse {
   Sealed sealed_reply = 1;
+}
+
+// ACPInit carries the sealed sessionless ACP bridge target and launch spec.
+// Managed CLI tool credentials are never minted or carried over HolderService.
+message ACPInit {
+  int64 expires_unix_millis = 1;
+  string call_id = 2;
+  string tenant_id = 3;
+  Access access = 4;
+  string directory = 5;
+  string command = 6;
+  repeated string args = 7;
+  repeated string env = 8;
+}
+
+message ForwardACPOpen {
+  Target target = 1;
+  Sealed sealed_init = 2;
+}
+
+message ForwardACPRequest {
+  oneof body {
+    ForwardACPOpen open = 1;
+    string line = 2;
+    bool close = 3;
+  }
+}
+
+message ForwardACPResponse {
+  oneof body {
+    bool ready = 1;
+    string line = 2;
+    string failure = 3;
+  }
 }
 
 // HolderService accepts live requests only on the authenticated internal plane.
@@ -140,6 +176,11 @@ service HolderService {
 
   // ForwardCall never redirects or queues an operation for a later connection.
   rpc ForwardCall(ForwardCallRequest) returns (ForwardCallResponse) {
+    option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
+  }
+
+  // ForwardACP relays a sessionless ACP stdio bridge to the pinned workspace holder.
+  rpc ForwardACP(stream ForwardACPRequest) returns (stream ForwardACPResponse) {
     option (memoh.common.v1.method_auth) = {auth: AUTH_REQUIREMENT_REQUIRED};
   }
 }

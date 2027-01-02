@@ -657,6 +657,9 @@ func (r *Request) validProviderOps() bool {
 		if prefix, _, err := typeid.ParseAny(r.Env); err != nil || prefix != workspacePrefix {
 			return false
 		}
+		if r.Cwd != "" && !r.Probe {
+			return false
+		}
 	}
 	return true
 }
