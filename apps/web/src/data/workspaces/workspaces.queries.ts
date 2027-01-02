@@ -33,6 +33,7 @@ import { isWorkspaceAccessLost, normalizeStrictConnectOrigin, workspaceConnectio
 export const WORKSPACE_PERMISSION_USE = 'workspace:use'
 export const WORKSPACE_PERMISSION_MANAGE = 'workspace:manage'
 export const WORKSPACES_LIST_POLL_MS = 5_000
+export const WORKSPACES_LIST_OFFLINE_POLL_MS = 10_000
 
 const TENANT_ID_HEADER = 'X-Memoh-Tenant-ID'
 const WORKSPACE_RPC_TIMEOUT_MS = 15_000
@@ -240,13 +241,15 @@ export function useWorkspacesListQuery(
       if (query.state.status === 'error') return false
       const items = query.state.data?.items
       if (!items || items.length === 0) return false
-      return items.some(
-        (workspace) =>
-          workspace.lifecycle === WorkspaceLifecycle.REGISTERED &&
-          workspaceConnectionState(workspace) !== 'offline',
-      )
-        ? WORKSPACES_LIST_POLL_MS
-        : false
+      let hasRegistered = false
+      for (const workspace of items) {
+        if (workspace.lifecycle !== WorkspaceLifecycle.REGISTERED) continue
+        hasRegistered = true
+        if (workspaceConnectionState(workspace) !== 'offline') {
+          return WORKSPACES_LIST_POLL_MS
+        }
+      }
+      return hasRegistered ? WORKSPACES_LIST_OFFLINE_POLL_MS : false
     },
     queryFn: async (context) => {
       if (!identity || !isCurrentWorkspaceIdentity(identity, queryClient)) return null

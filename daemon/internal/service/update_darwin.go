@@ -36,8 +36,8 @@ type darwinUpdateDriver struct {
 	launchctl string
 	plist     string
 
-	controlTimeout, bootoutTimeout, startTimeout time.Duration
-	bootoutPollInitial, bootoutPollMax           time.Duration
+	controlTimeout, kickstartTimeout, bootoutTimeout, startTimeout time.Duration
+	bootoutPollInitial, bootoutPollMax                             time.Duration
 
 	mu             sync.Mutex
 	activatedPlist *agentPlist
@@ -215,7 +215,8 @@ func (d *darwinUpdateDriver) CleanupUpdater(ctx context.Context, txID string) er
 func (d *darwinUpdateDriver) agentFor(launcher string) launchAgent {
 	return launchAgent{
 		launcher: launcher, plist: d.plist, domain: d.domain, launchctl: d.launchctl,
-		controlTimeout: d.controlTimeout, bootoutTimeout: d.bootoutTimeout, startTimeout: d.startTimeout,
+		controlTimeout: d.controlTimeout, kickstartTimeout: d.kickstartTimeout,
+		bootoutTimeout: d.bootoutTimeout, startTimeout: d.startTimeout,
 		bootoutPollInitial: d.bootoutPollInitial, bootoutPollMax: d.bootoutPollMax,
 	}
 }

@@ -212,7 +212,7 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
     expect(actionTriggers).toHaveLength(2)
   })
 
-  it('automatically converges online workspaces to offline after out-of-band logout without reloading and quiesces polling once offline', async () => {
+  it('automatically converges online->offline->online without reloading and slows polling when all registered workspaces are offline', async () => {
     vi.useFakeTimers()
     try {
       queryClient.setQueryData(authKeys.me(), { id: 'usr_1', email: 'alice@example.com' })
@@ -250,6 +250,8 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       })
       vi.mocked(workspaceClient.listWorkspaces)
         .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOnline] }))
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOffline] }))
+        .mockResolvedValueOnce(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOnline] }))
         .mockResolvedValue(create(ListWorkspacesResponseSchema, { items: [wsAOffline, wsBOffline] }))
 
       await act(async () => {
@@ -270,10 +272,68 @@ describe('WorkspacesSettingsPage & ConnectWorkspaceDialog', () => {
       expect(container.textContent).not.toContain(m.workspaces_statusOnline())
       expect(container.textContent?.split(m.workspaces_statusOffline()).length).toBe(3)
 
-      // Once all registered workspaces are Offline, periodic polling stops.
+      // When all registered workspaces are Offline, polling backs off from 5s to 10s (no poll at +6s),
+      // When all registered workspaces are Offline, polling backs off from 5s to 10s (no poll at +9.5s),
+      // then automatically recovers to Online without reload at the 10s mark.
       const callsAfterOffline = vi.mocked(workspaceClient.listWorkspaces).mock.calls.length
-      await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_500) })
       expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBe(callsAfterOffline)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000) })
+      expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBe(callsAfterOffline + 1)
+      expect(container.textContent).toContain(m.workspaces_statusOnline())
+
+      // Once a workspace is Online again, fast 5s polling resumes.
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_100) })
+      expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBe(callsAfterOffline + 2)
+      expect(container.textContent).not.toContain(m.workspaces_statusOnline())
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    {
+      name: 'only disabled workspaces',
+      items: [create(WorkspaceSchema, {
+        id: 'wrk_disabled',
+        name: 'Archived Box',
+        lifecycle: WorkspaceLifecycle.DISABLED,
+        ownerScope: WorkspaceOwnerScope.USER,
+        ownerUserId: 'usr_1',
+        environment: { availability: EnvironmentAvailability.OFFLINE, os: 'linux', arch: 'arm64' },
+      })],
+    },
+    { name: 'empty workspace list', items: [] },
+  ])('stops polling when there are no registered workspaces ($name)', async ({ items }) => {
+    vi.useFakeTimers()
+    try {
+      queryClient.setQueryData(authKeys.me(), { id: 'usr_1', email: 'alice@example.com' })
+      setCurrentTeamId('tnt_1')
+      vi.mocked(tenantClient.getCurrentTenant).mockResolvedValue(
+        create(GetCurrentTenantResponseSchema, {
+          tenant: { id: 'tnt_1', displayName: 'Acme', slug: 'acme', status: 'ACTIVE', suspended: false },
+          myRole: 'MEMBER',
+          permissions: ['workspace:use'],
+        }),
+      )
+      vi.mocked(workspaceClient.listWorkspaces).mockResolvedValue(
+        create(ListWorkspacesResponseSchema, { items }),
+      )
+
+      await act(async () => {
+        root.render(
+          <QueryClientProvider client={queryClient}>
+            <WorkspacesSettingsPage />
+          </QueryClientProvider>,
+        )
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(100) })
+
+      const callsAfterInitial = vi.mocked(workspaceClient.listWorkspaces).mock.calls.length
+      expect(callsAfterInitial).toBe(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+      expect(vi.mocked(workspaceClient.listWorkspaces).mock.calls.length).toBe(callsAfterInitial)
     } finally {
       vi.useRealTimers()
     }

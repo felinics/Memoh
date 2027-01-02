@@ -92,6 +92,9 @@ case "$1" in
     if test "$2" = -k; then shift; fi
     test "$#" = 2 && test "$2" = "$target" && test -f loaded || exit 2
     if test -e kickstart_fail; then echo 'private-value' >&2; exit 5; fi
+    if test -e kickstart_hang_cancel; then : > cancel_now; exec sleep 30; fi
+    if test -e kickstart_hang; then exec sleep 30; fi
+    if test -e kickstart_throttle; then rm kickstart_throttle; sleep 0.2; fi
     if test -e kickstart_delay; then
       rm kickstart_delay
       : > starting
@@ -193,6 +196,7 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 		domain:             "gui/501",
 		launchctl:          filepath.Join(root, "fake-launchctl"),
 		controlTimeout:     2 * time.Second,
+		kickstartTimeout:   2 * time.Second,
 		bootoutTimeout:     250 * time.Millisecond,
 		startTimeout:       250 * time.Millisecond,
 		bootoutPollInitial: 5 * time.Millisecond,
@@ -223,7 +227,7 @@ func agentFixture(t *testing.T) (launchAgent, []string, string) {
 func TestLaunchAgentTimeoutDefaults(t *testing.T) {
 	var a launchAgent
 	if a.cmdControlTimeout() != 10*time.Second || a.bootoutWaitTimeout() != 10*time.Second ||
-		a.startWaitTimeout() != 10*time.Second ||
+		a.kickstartControlTimeout() != 20*time.Second || a.startWaitTimeout() != 20*time.Second ||
 		a.bootoutInitialPoll() != 25*time.Millisecond || a.bootoutMaxPoll() != 200*time.Millisecond {
 		t.Fatal("unexpected launchctl timeout or polling defaults")
 	}
@@ -1468,6 +1472,105 @@ func TestLaunchAgentWaitForRunning(t *testing.T) {
 		err = a.execute(ctx, restartCmd, io.Discard)
 		if !errors.Is(err, errLaunchctl) || strings.Contains(err.Error(), "private-value") {
 			t.Fatalf("kickstart fail err = %v; want errLaunchctl without private-value", err)
+		}
+	})
+
+	t.Run("restart survives launchd throttle window exceeding cmdControlTimeout using kickstartTimeout", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		runningPath := filepath.Join(root, "running")
+		base := readAgentFile(t, runningPath)
+		writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\tpid = 13530\n\truns = 1\n}\n")
+
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+
+		// First restart: runs 1 -> 2.
+		writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\tpid = 14022\n\truns = 2\n}\n")
+		a.startTimeout = 2 * time.Second
+		if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+			t.Fatalf("first restart failed: %v", err)
+		}
+
+		// Second back-to-back restart: simulate launchd's 10s ThrottleInterval exceeding
+		// cmdControlTimeout (100ms) while staying inside kickstartTimeout (2s) and startTimeout (2s).
+		a.controlTimeout = 100 * time.Millisecond
+		a.kickstartTimeout = 2 * time.Second
+		writeAgentFile(t, runningPath, strings.TrimSuffix(base, "}\n")+"\tpid = 14115\n\truns = 3\n}\n")
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_throttle"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_delay"), "")
+		if err = a.execute(ctx, bindAction(t, args, restart), io.Discard); err != nil {
+			t.Fatalf("throttled second restart failed: %v", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart -k\n"); got != 1 {
+			t.Fatalf("throttled restart must invoke kickstart -k exactly once, got %q", calls)
+		}
+		if loaded := readAgentFile(t, filepath.Join(root, "loaded")); !strings.Contains(loaded, "pid = 14115") || !strings.Contains(loaded, "runs = 3") {
+			t.Fatalf("expected throttled restart to converge on pid=14115/runs=3, got %q", loaded)
+		}
+	})
+
+	t.Run("kickstart exceeding kickstartTimeout fails closed without retry", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		a.kickstartTimeout = 100 * time.Millisecond
+		writeAgentFile(t, filepath.Join(root, "calls"), "")
+		writeAgentFile(t, filepath.Join(root, "kickstart_hang"), "")
+		err = a.execute(ctx, bindAction(t, args, restart), io.Discard)
+		if !errors.Is(err, errLaunchctl) {
+			t.Fatalf("kickstart hang err = %v; want errLaunchctl", err)
+		}
+		calls := readAgentFile(t, filepath.Join(root, "calls"))
+		if got := strings.Count(calls, "kickstart -k\n"); got != 1 {
+			t.Fatalf("kickstart -k must not be retried on timeout, got %q", calls)
+		}
+	})
+
+	t.Run("restart honors context cancellation while kickstart is blocked in throttle window", func(t *testing.T) {
+		a, args, root := agentFixture(t)
+		reg, err := Parse("register", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = a.execute(ctx, reg, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		a.kickstartTimeout = 5 * time.Second
+		writeAgentFile(t, filepath.Join(root, "kickstart_hang_cancel"), "")
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				if _, statErr := os.Stat(filepath.Join(root, "cancel_now")); statErr == nil {
+					cancel()
+					return
+				}
+				select {
+				case <-runCtx.Done():
+					return
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+		}()
+		err = a.execute(runCtx, bindAction(t, args, restart), io.Discard)
+		cancel()
+		<-done
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled throttled kickstart err = %v; want context.Canceled", err)
 		}
 	})
 }

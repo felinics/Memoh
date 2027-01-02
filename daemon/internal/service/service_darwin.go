@@ -23,8 +23,9 @@ const (
 	darwinLocaleEnv          = "LC_ALL=C"
 	agentStateRunning        = "running"
 	darwinControlTimeout     = 10 * time.Second
+	darwinKickstartTimeout   = 20 * time.Second
 	darwinBootoutWaitTimeout = 10 * time.Second
-	darwinStartWaitTimeout   = 10 * time.Second
+	darwinStartWaitTimeout   = 20 * time.Second
 	darwinBootoutPollInitial = 25 * time.Millisecond
 	darwinBootoutPollMax     = 200 * time.Millisecond
 )
@@ -42,9 +43,9 @@ var (
 )
 
 type launchAgent struct {
-	launcher, plist, domain, launchctl           string
-	controlTimeout, bootoutTimeout, startTimeout time.Duration
-	bootoutPollInitial, bootoutPollMax           time.Duration
+	launcher, plist, domain, launchctl                             string
+	controlTimeout, kickstartTimeout, bootoutTimeout, startTimeout time.Duration
+	bootoutPollInitial, bootoutPollMax                             time.Duration
 }
 
 type launchState struct {
@@ -57,6 +58,10 @@ type instanceObservation int
 
 func (a launchAgent) cmdControlTimeout() time.Duration {
 	return cmp.Or(a.controlTimeout, darwinControlTimeout)
+}
+
+func (a launchAgent) kickstartControlTimeout() time.Duration {
+	return cmp.Or(a.kickstartTimeout, darwinKickstartTimeout)
 }
 
 func (a launchAgent) bootoutWaitTimeout() time.Duration {
@@ -308,7 +313,7 @@ func (a launchAgent) start(ctx context.Context, p agentPlist, cur launchState, a
 		return a.bootstrap(ctx, p, fresh)
 	case agentStateRunning:
 		if action == restart {
-			if _, err = a.control(ctx, "kickstart", "-k", a.domain+"/"+agentLabel); err != nil {
+			if _, err = a.controlWithTimeout(ctx, a.kickstartControlTimeout(), "kickstart", "-k", a.domain+"/"+agentLabel); err != nil {
 				return err
 			}
 			return a.waitForRunning(ctx, p, cur)
@@ -316,7 +321,7 @@ func (a launchAgent) start(ctx context.Context, p agentPlist, cur launchState, a
 		return nil
 	default:
 		// Never kill a running daemon on repeated registration.
-		if _, err = a.control(ctx, "kickstart", a.domain+"/"+agentLabel); err != nil {
+		if _, err = a.controlWithTimeout(ctx, a.kickstartControlTimeout(), "kickstart", a.domain+"/"+agentLabel); err != nil {
 			return err
 		}
 		return a.waitForRunning(ctx, p, launchState{})
@@ -579,10 +584,14 @@ func classifyRestartedInstance(prior, cur launchState, sawTransition bool) insta
 // Only an explicit missing service means unloaded. A missing GUI domain,
 // permission failure or cancellation cannot establish that the label is free.
 func (a launchAgent) control(ctx context.Context, args ...string) (string, error) {
+	return a.controlWithTimeout(ctx, a.cmdControlTimeout(), args...)
+}
+
+func (a launchAgent) controlWithTimeout(ctx context.Context, timeout time.Duration, args ...string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	cmdCtx, cancel := context.WithTimeout(ctx, a.cmdControlTimeout())
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(cmdCtx, a.launchctl, args...) //nolint:gosec // G204: fixed /bin/launchctl path, GUI target and plist name; no shell or client options.
 	cmd.Env = []string{darwinPathEnv, darwinLocaleEnv}
