@@ -5,6 +5,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "agent_events": {
+      "description": "Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false; split API and client-connector processes require tenant-scoped role_app_tenant)",
+      "$ref": "#/$defs/AgentEventsConfig"
+    },
     "agent_media_storage": {
       "description": "Private chat attachment storage shared with the agent worker; omit for inline attachments",
       "$ref": "#/$defs/StorageStoreConfig"
@@ -71,6 +75,25 @@
     }
   },
   "$defs": {
+    "AgentEventsConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "accept_new_dynamic_waits": {
+          "description": "Control admission of new dynamic await_event waits (omit to inherit enabled; set false with enabled=true for two-phase drain mode)",
+          "type": "boolean"
+        },
+        "db": {
+          "description": "Dedicated PostgreSQL connection pool for dynamic agent session events (role_worker with role_system_ro on agent-worker; tenant-scoped role_app_tenant on split API and client-connector)",
+          "$ref": "#/$defs/DbPoolConfig"
+        },
+        "enabled": {
+          "description": "Enable the dedicated AgentSession dynamic event database (defaults to false; requires agent_events.db.dsn when enabled)",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "AgentsessionConfig": {
       "type": "object",
       "additionalProperties": false,

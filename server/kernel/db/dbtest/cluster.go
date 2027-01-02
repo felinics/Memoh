@@ -275,6 +275,15 @@ func AgentEventsRoleSpecs() []RoleSpec {
 			},
 			SchemaPublicUsage: true,
 		},
+		{
+			Name:              RoleAppTenant,
+			Login:             true,
+			NoSuperuser:       true,
+			NoBypassRLS:       true,
+			NoCreateDB:        true,
+			NoCreateRole:      true,
+			SchemaPublicUsage: true,
+		},
 	}
 }
 

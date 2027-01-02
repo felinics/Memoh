@@ -348,13 +348,12 @@ func buildAgentSession(cfgs coreConfigs, deps InfraDeps, cursorSealer *paginatio
 	return mod, nil
 }
 
-// Only the combined host opens the event database for managed waits.
+// Bind the primary and optional dedicated agent events database pools for
+// customer and managed session operators across combined and split hosts.
 func (deps InfraDeps) bindOperatorDatabases(session *agentsession.Dependencies) {
 	session.Pool = deps.Pool
-	if session.Role == app.RoleCombined {
-		session.AgentEventsPool = deps.AgentEventsPool
-		session.AcceptNewDynamicWaits = deps.AcceptNewDynamicWaits
-	}
+	session.AgentEventsPool = deps.AgentEventsPool
+	session.AcceptNewDynamicWaits = deps.AcceptNewDynamicWaits
 }
 
 // wakeupConfigForValidation fills omitted zero defaults while preserving negative

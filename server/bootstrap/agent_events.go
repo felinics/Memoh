@@ -5,10 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/felinics/memoh/v2/server/domains/agentsession"
 	"github.com/felinics/memoh/v2/server/kernel/config"
 	"github.com/felinics/memoh/v2/server/kernel/db"
+)
+
+const (
+	defaultTenantEventsPreflightTimeout = 30 * time.Second
+	primaryDBDSNLabel                   = "db.dsn"
 )
 
 var (
@@ -28,8 +34,9 @@ type AgentEventsConfig struct {
 	// AcceptNewDynamicWaits controls admission of new dynamic waits independently from keeping the events pool alive.
 	// Omit to inherit Enabled; set false alongside Enabled=true to drain existing dynamic waits before disabling the pool.
 	AcceptNewDynamicWaits *bool `json:"accept_new_dynamic_waits,omitzero" doc:"Control admission of new dynamic await_event waits (omit to inherit enabled; set false with enabled=true for two-phase drain mode)"`
-	// DB configures the least-privilege worker connection pool (role_worker with role_system_ro switch capability).
-	DB db.PoolConfig `json:"db,omitzero" doc:"Dedicated PostgreSQL connection pool (role_worker with role_system_ro membership) for dynamic agent session events"`
+	// DB configures the least-privilege dedicated PostgreSQL pool for dynamic agent session events
+	// (role_worker with role_system_ro switch capability on agent-worker; tenant-scoped role_app_tenant on split API and client-connector).
+	DB db.PoolConfig `json:"db,omitzero" doc:"Dedicated PostgreSQL connection pool for dynamic agent session events (role_worker with role_system_ro on agent-worker; tenant-scoped role_app_tenant on split API and client-connector)"`
 }
 
 // AgentEventsMigrateConfig checks any supplied runtime targets before applying DDL.
@@ -156,7 +163,7 @@ func (c AgentEventsDrainConfig) EffectivePrimaryPool() (string, db.PoolConfig) {
 	if !c.WorkerDB.DSN.IsEmpty() {
 		return "worker_db.dsn", c.WorkerDB
 	}
-	return "db.dsn", c.DB
+	return primaryDBDSNLabel, c.DB
 }
 
 // Validate enforces environment, TLS transport policy, required primary/events DSNs, and distinct database isolation.
@@ -233,4 +240,43 @@ func ApplyAgentEventsPoolHardening(cfg db.PoolConfig, env string) db.PoolConfig 
 		cfg.RequireRLSNonSuperuser = true
 	}
 	return cfg
+}
+
+// ApplyTenantAgentEventsPoolHardening enforces tenant-only RLS hardening on the
+// dedicated agent_events pool for split API and client-connector processes
+// regardless of environment.
+func ApplyTenantAgentEventsPoolHardening(cfg db.PoolConfig, env string) db.PoolConfig {
+	cfg = ApplyAgentEventsPoolHardening(cfg, env)
+	cfg.RequireRLSNonSuperuser = true
+	return cfg
+}
+
+// PreflightTenantEvents opens and verifies the dedicated tenant-scoped
+// agent_events pool for split API or client-connector processes when
+// c.AgentEvents.Enabled is true. When disabled, it returns (nil, nil) without
+// opening any network connections.
+func (c APIConfig) PreflightTenantEvents(
+	parent context.Context,
+	primary *db.Pool,
+	open func(context.Context, db.PoolConfig) (*db.Pool, error),
+) (*db.Pool, error) {
+	if !c.AgentEvents.Enabled {
+		var disabled *db.Pool
+		return disabled, nil
+	}
+	if open == nil {
+		return nil, errors.New("bootstrap: tenant agent events pool opener is required")
+	}
+	ctx, cancel := context.WithTimeout(parent, defaultTenantEventsPreflightTimeout)
+	defer cancel()
+	hardened := ApplyTenantAgentEventsPoolHardening(c.AgentEvents.DB, c.Env)
+	pool, err := open(ctx, hardened)
+	if err != nil {
+		return nil, err
+	}
+	if err := agentsession.NewAgentEventsMaintenance(primary, pool).PreflightTenantDB(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
 }

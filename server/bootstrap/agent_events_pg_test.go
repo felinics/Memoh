@@ -15,6 +15,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/felinics/memoh/v2/server/bootstrap"
 	"github.com/felinics/memoh/v2/server/db/agentevents"
@@ -162,36 +164,56 @@ func installPreflightRole(t *testing.T, admin *pgx.Conn, setup, teardown string)
 	})
 }
 
-func TestEventMigrationDoesNotGrantLegacyApplicationRole(t *testing.T) {
+func TestEventMigrationGrantsOnlyLeastPrivilegeRoles(t *testing.T) {
 	t.Parallel()
 	dbtest.RequirePostgres(t)
 	ctx := t.Context()
-	// The standard fixture already has the legacy login. Use an empty,
-	// disposable database with no primary schema; never edit shared roles.
+	// The standard fixture has all primary roles (including role_admin_ro,
+	// role_admin_rw, and role_app_tenant). Use an empty, disposable database
+	// with no primary schema; never edit shared roles.
 	legacy := ossBootstrapCluster.NewEmptyDatabase(t)
 	cfg := db.DefaultMigrateConfig()
 	cfg.DSN = config.NewSecret(legacy.Migrator)
 	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, cfg))
+	su := legacy.OpenSuperuser(t)
+
+	// role_app_tenant receives strictly FORCE-RLS-bound DML on public.pending_events
+	// and read-only goose_db_version metadata, never role_system_ro or DDL/excess table privileges.
 	app := legacy.OpenRolePool(t, dbtest.RoleAppTenant, 1)
 	dbtest.AssertSQLState(t, app.VerifySystemReadRole(ctx), "42501")
-	requireState(t, legacy.OpenSuperuser(t), `
-		SELECT NOT has_any_column_privilege($1, 'public.pending_events', 'SELECT, INSERT, UPDATE')
-		   AND NOT has_table_privilege($1, 'public.pending_events', 'DELETE')`, dbtest.RoleAppTenant)
-	for _, statement := range []string{
-		`SELECT event_id FROM public.pending_events`,
-		`INSERT INTO public.pending_events (tenant_id, event_id, deadline)
-		 VALUES (current_setting('app.tenant_id')::uuid, 'probe', now())`,
-		`UPDATE public.pending_events SET deadline = now()`,
-		`DELETE FROM public.pending_events`,
-	} {
-		err := pgx.BeginFunc(ctx, app.RawPool(), func(tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, uuid.NewV7().String()); err != nil {
+	requireCheck(t, app.VerifyNoSystemReadRole(ctx))
+	requireState(t, su, `
+		SELECT has_table_privilege($1, 'public.pending_events', 'SELECT')
+		   AND has_table_privilege($1, 'public.pending_events', 'INSERT')
+		   AND has_table_privilege($1, 'public.pending_events', 'UPDATE')
+		   AND has_table_privilege($1, 'public.pending_events', 'DELETE')
+		   AND NOT has_table_privilege($1, 'public.pending_events', 'TRUNCATE')
+		   AND NOT has_table_privilege($1, 'public.pending_events', 'REFERENCES')
+		   AND NOT has_table_privilege($1, 'public.pending_events', 'TRIGGER')
+		   AND NOT has_schema_privilege($1, 'public', 'CREATE')`, dbtest.RoleAppTenant)
+
+	// Primary-only admin roles must never receive any privileges on public.pending_events.
+	for _, forbiddenRole := range []string{dbtest.RoleAdminRO, dbtest.RoleAdminRW} {
+		adminPool := legacy.OpenRolePool(t, forbiddenRole, 1)
+		requireState(t, su, `
+			SELECT NOT has_any_column_privilege($1, 'public.pending_events', 'SELECT, INSERT, UPDATE')
+			   AND NOT has_table_privilege($1, 'public.pending_events', 'DELETE')`, forbiddenRole)
+		for _, statement := range []string{
+			`SELECT event_id FROM public.pending_events`,
+			`INSERT INTO public.pending_events (tenant_id, event_id, deadline)
+			 VALUES (current_setting('app.tenant_id')::uuid, 'probe', now())`,
+			`UPDATE public.pending_events SET deadline = now()`,
+			`DELETE FROM public.pending_events`,
+		} {
+			err := pgx.BeginFunc(ctx, adminPool.RawPool(), func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, uuid.NewV7().String()); err != nil {
+					return err
+				}
+				_, err := tx.Exec(ctx, statement)
 				return err
-			}
-			_, err := tx.Exec(ctx, statement)
-			return err
-		})
-		dbtest.AssertSQLState(t, err, "42501")
+			})
+			dbtest.AssertSQLState(t, err, "42501")
+		}
 	}
 }
 
@@ -734,4 +756,229 @@ func TestEventMigrationIsIsolatedIdempotentAndUnboundPostgres18(t *testing.T) {
 	}
 	requireState(t, admin, `SELECT to_regclass('public.agent_events_binding') IS NULL AND to_regclass('public.pending_events') IS NULL`)
 	requireState(t, eventAdmin, `SELECT to_regclass('public.agent_events_meta') IS NULL AND NOT EXISTS (SELECT FROM public.pending_events)`)
+}
+
+func TestAgentEventsTenantPreflightAndReversibleGrantsPostgres18(t *testing.T) {
+	t.Parallel()
+	dbtest.RequireAgentEventsPostgres(t)
+	ctx := t.Context()
+
+	_, primary := preflightPrimary(t)
+	primaryAppPool := primary.OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	events := ossBootstrapEventsCluster.NewEmptyDatabase(t)
+
+	// 1. Run official RunAgentEventMigrations (Up) and verify role_app_tenant passes PreflightTenantDB.
+	migCfg := db.DefaultMigrateConfig()
+	migCfg.DSN = config.NewSecret(events.Migrator)
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, migCfg))
+
+	appEventsPool := events.OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, appEventsPool).PreflightTenantDB(ctx))
+
+	// 2. Startup preflight rejects misconfigured role_worker (holds role_system_ro), role_migrator,
+	// custom non-role_app_tenant logins, superuser, same-cluster different DB, and primary DB reuse.
+	workerEventsPool := events.OpenRolePool(t, dbtest.RoleWorker, 2)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, workerEventsPool).PreflightTenantDB(ctx), "role_system_ro")
+
+	migratorEventsPool := events.OpenRolePool(t, dbtest.RoleMigrator, 2)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, migratorEventsPool).PreflightTenantDB(ctx), `tenant runtime session_user must be "role_app_tenant"`)
+
+	// Reject same physical PostgreSQL cluster even when targeting a different database name.
+	sameClusterDB := ossBootstrapCluster.NewEmptyDatabase(t)
+	sameClusterMig := db.DefaultMigrateConfig()
+	sameClusterMig.DSN = config.NewSecret(sameClusterDB.Migrator)
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, sameClusterMig))
+	sameClusterAppPool := sameClusterDB.OpenRolePool(t, dbtest.RoleAppTenant, 2)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, sameClusterAppPool).PreflightTenantDB(ctx), "same PostgreSQL cluster")
+
+	// Reject a custom non-role_app_tenant login even if it only holds pending_events DML.
+	customRole := "role_custom_tenant_" + strings.ReplaceAll(uuid.NewV7().String(), "-", "")[:12]
+	eventsSU := events.OpenSuperuser(t)
+	installPreflightRole(t, eventsSU,
+		fmt.Sprintf(`
+			CREATE ROLE %s LOGIN PASSWORD 'custom_dev' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+			GRANT USAGE ON SCHEMA public TO %s;
+			GRANT SELECT, INSERT, UPDATE, DELETE ON public.pending_events TO %s;
+			GRANT SELECT (id, version_id, is_applied) ON public.goose_db_version TO %s;`,
+			customRole, customRole, customRole, customRole),
+		fmt.Sprintf(`
+			REVOKE ALL ON public.pending_events FROM %s;
+			REVOKE ALL ON public.goose_db_version FROM %s;
+			REVOKE USAGE ON SCHEMA public FROM %s;
+			DROP ROLE IF EXISTS %s;`,
+			customRole, customRole, customRole, customRole),
+	)
+	customPgxCfg, err := pgxpool.ParseConfig(events.App)
+	requireCheck(t, err)
+	customPgxCfg.ConnConfig.User = customRole
+	customPgxCfg.ConnConfig.Password = "custom_dev"
+	customPgxCfg.MaxConns = 1
+	customPool := openPreflightPool(t, customPgxCfg)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, customPool).PreflightTenantDB(ctx), `tenant runtime session_user must be "role_app_tenant"`)
+
+	// Reject a login role whose session_user differs from current_user (e.g. SET ROLE role_app_tenant
+	// at connection startup while session_user is a distinct login role that can RESET ROLE).
+	impersonatorRole := "role_impersonator_" + strings.ReplaceAll(uuid.NewV7().String(), "-", "")[:12]
+	installPreflightRole(t, eventsSU,
+		fmt.Sprintf(`
+			CREATE ROLE %s LOGIN PASSWORD 'impersonator_dev' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+			GRANT role_app_tenant TO %s;
+			ALTER ROLE %s SET role TO 'role_app_tenant';`,
+			impersonatorRole, impersonatorRole, impersonatorRole),
+		fmt.Sprintf(`
+			REVOKE role_app_tenant FROM %s;
+			DROP ROLE IF EXISTS %s;`,
+			impersonatorRole, impersonatorRole),
+	)
+	impPgxCfg, err := pgxpool.ParseConfig(events.App)
+	requireCheck(t, err)
+	impPgxCfg.ConnConfig.User = impersonatorRole
+	impPgxCfg.ConnConfig.Password = "impersonator_dev"
+	impPgxCfg.MaxConns = 1
+	impPool := openPreflightPool(t, impPgxCfg)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, impPool).PreflightTenantDB(ctx), "session_user must equal current_user")
+
+	suCfg := db.DefaultPoolConfig()
+	suCfg.DSN = config.NewSecret(events.Superuser)
+	suCfg.MinConns = 0
+	suCfg.MaxConns = 2
+	suCfg.DisablePoolStats = true
+	suPool, err := db.Open(ctx, suCfg)
+	requireCheck(t, err)
+	t.Cleanup(suPool.Close)
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, suPool).PreflightTenantDB(ctx), db.ErrRLSBypassRole.Error())
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, primaryAppPool).PreflightTenantDB(ctx), "same PostgreSQL cluster")
+
+	// 3. Verify FORCE RLS isolation and 42501 on SET LOCAL ROLE role_system_ro for role_app_tenant.
+	tenantA, tenantB := uuid.NewV7(), uuid.NewV7()
+	deadline := time.Now().UTC().Add(time.Hour)
+	runWithTenant := func(pool *db.Pool, tenant uuid.UUID, fn func(pgx.Tx) error) error {
+		tx, beginErr := pool.RawPool().Begin(ctx)
+		if beginErr != nil {
+			return beginErr
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, setErr := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tenant.String()); setErr != nil {
+			return setErr
+		}
+		if fnErr := fn(tx); fnErr != nil {
+			return fnErr
+		}
+		return tx.Commit(ctx)
+	}
+	for _, tc := range []struct {
+		tenant  uuid.UUID
+		eventID string
+	}{
+		{tenantA, "ask:tenant-a:1"},
+		{tenantB, "ask:tenant-b:1"},
+	} {
+		requireCheck(t, runWithTenant(appEventsPool, tc.tenant, func(tx pgx.Tx) error {
+			_, insErr := tx.Exec(ctx, `
+INSERT INTO public.pending_events (tenant_id, event_id, deadline)
+VALUES ($1, $2, $3)`, tc.tenant, tc.eventID, deadline)
+			return insErr
+		}))
+	}
+
+	// Without app.tenant_id set, role_app_tenant sees 0 rows.
+	var noTenantCount int
+	requireCheck(t, appEventsPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&noTenantCount))
+	if noTenantCount != 0 {
+		t.Fatalf("role_app_tenant saw %d rows without app.tenant_id, want 0", noTenantCount)
+	}
+	// Under tenantA, only tenantA's row is visible.
+	requireCheck(t, runWithTenant(appEventsPool, tenantA, func(tx pgx.Tx) error {
+		var ids []string
+		rows, qErr := tx.Query(ctx, `SELECT event_id FROM public.pending_events ORDER BY event_id`)
+		if qErr != nil {
+			return qErr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if sErr := rows.Scan(&id); sErr != nil {
+				return sErr
+			}
+			ids = append(ids, id)
+		}
+		if len(ids) != 1 || ids[0] != "ask:tenant-a:1" {
+			t.Fatalf("tenantA visible event_ids = %v, want [ask:tenant-a:1]", ids)
+		}
+		return rows.Err()
+	}))
+	// SET LOCAL ROLE role_system_ro must fail with 42501.
+	setRoleErr := runWithTenant(appEventsPool, tenantA, func(tx pgx.Tx) error {
+		_, execErr := tx.Exec(ctx, `SET LOCAL ROLE role_system_ro`)
+		return execErr
+	})
+	dbtest.AssertSQLState(t, setRoleErr, "42501")
+
+	// 4. Reversible migration Up -> Down -> Up for app_tenant grants.
+	migPgxCfg, err := pgx.ParseConfig(events.Migrator)
+	requireCheck(t, err)
+	migSQLDB := stdlib.OpenDB(*migPgxCfg)
+	t.Cleanup(func() { _ = migSQLDB.Close() })
+	provider, err := goose.NewProvider(goose.DialectPostgres, migSQLDB, agentevents.FS)
+	requireCheck(t, err)
+
+	if _, err = provider.Down(ctx); err != nil {
+		t.Fatalf("goose Down(app_tenant grants): %v", err)
+	}
+	// After Down, role_app_tenant loses pending_events DML (42501) and fails PreflightTenantDB
+	// (missing required migration version), while role_worker keeps full worker DML + role_system_ro.
+	// Note: public.goose_db_version metadata grants are managed outside SQL migrations by
+	// RunAgentEventMigrations (migrationlint forbids referencing goose_db_version in domain SQL).
+	var dummy int
+	downErr := appEventsPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&dummy)
+	dbtest.AssertSQLState(t, downErr, "42501")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, appEventsPool).PreflightTenantDB(ctx), "migrations are incomplete")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, workerEventsPool).PreflightDB(ctx), "migrations are incomplete")
+	requireCheck(t, workerEventsPool.VerifySystemReadRole(ctx, "public.pending_events"))
+	requireCheck(t, runWithTenant(workerEventsPool, tenantA, func(tx pgx.Tx) error {
+		var n int
+		if qErr := tx.QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&n); qErr != nil {
+			return qErr
+		}
+		if n != 1 {
+			t.Fatalf("worker tenantA row count after Down = %d, want 1", n)
+		}
+		return nil
+	}))
+
+	// Re-apply Up via RunAgentEventMigrations and verify full recovery.
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, migCfg))
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, appEventsPool).PreflightTenantDB(ctx))
+	requireCheck(t, runWithTenant(appEventsPool, tenantA, func(tx pgx.Tx) error {
+		var n int
+		if qErr := tx.QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&n); qErr != nil {
+			return qErr
+		}
+		if n != 1 {
+			t.Fatalf("tenantA row count after Up = %d, want 1", n)
+		}
+		return nil
+	}))
+
+	// 5. Legacy 3-role upgrade path: when migration 20270102095500 is already recorded in
+	// goose_db_version before role_app_tenant received grants, re-running RunAgentEventMigrations
+	// idempotently restores both pending_events DML and goose_db_version metadata grants.
+	_, err = eventsSU.Exec(ctx, `
+		REVOKE SELECT, INSERT, UPDATE, DELETE ON public.pending_events FROM role_app_tenant;
+		REVOKE SELECT ON public.goose_db_version FROM role_app_tenant;`)
+	requireCheck(t, err)
+	dbtest.AssertSQLState(t, appEventsPool.RawPool().QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&dummy), "42501")
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, appEventsPool).PreflightTenantDB(ctx), "permission denied")
+	requireCheck(t, agentsession.RunAgentEventMigrations(ctx, migCfg))
+	requireCheck(t, agentsession.NewAgentEventsMaintenance(primaryAppPool, appEventsPool).PreflightTenantDB(ctx))
+	requireCheck(t, runWithTenant(appEventsPool, tenantA, func(tx pgx.Tx) error {
+		var n int
+		if qErr := tx.QueryRow(ctx, `SELECT count(*) FROM public.pending_events`).Scan(&n); qErr != nil {
+			return qErr
+		}
+		if n != 1 {
+			t.Fatalf("tenantA row count after legacy 3-role migration repair = %d, want 1", n)
+		}
+		return nil
+	}))
 }

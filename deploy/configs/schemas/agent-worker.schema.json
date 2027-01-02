@@ -68,7 +68,7 @@
           "type": "boolean"
         },
         "db": {
-          "description": "Dedicated PostgreSQL connection pool (role_worker with role_system_ro membership) for dynamic agent session events",
+          "description": "Dedicated PostgreSQL connection pool for dynamic agent session events (role_worker with role_system_ro on agent-worker; tenant-scoped role_app_tenant on split API and client-connector)",
           "$ref": "#/$defs/DbPoolConfig"
         },
         "enabled": {

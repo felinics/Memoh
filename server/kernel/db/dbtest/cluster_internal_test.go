@@ -10,7 +10,7 @@ func TestAgentEventsLoginDSNs(t *testing.T) {
 
 	cluster := TemplateCluster{rolePasswords: deriveRolePasswords("test", AgentEventsRoleSpecs())}
 	for _, role := range []string{RoleMigrator, RoleWorker, RoleSystemRO, RoleAppTenant, RoleAdminRO, RoleAdminRW} {
-		want := role == RoleMigrator || role == RoleWorker
+		want := role == RoleMigrator || role == RoleWorker || role == RoleAppTenant
 		if got := cluster.optionalRoleDSN(role, "events") != ""; got != want {
 			t.Errorf("events DSN present for %s = %t, want %t", role, got, want)
 		}
@@ -33,9 +33,9 @@ func TestEmptyTemplateNamesSeparateRoleGrants(t *testing.T) {
 		t.Fatalf("default empty template = %q, want %q", got, EmptyTemplateDBName)
 	}
 	events := emptyName(AgentEventsRoleSpecs())
-	withApp := emptyName(append(AgentEventsRoleSpecs(), RoleSpec{Name: RoleAppTenant, Login: true, SchemaPublicUsage: true}))
-	if events == EmptyTemplateDBName || events == withApp || events != emptyName(AgentEventsRoleSpecs()) {
-		t.Fatalf("events empty template must be stable and isolated: events=%q withApp=%q", events, withApp)
+	withAdmin := emptyName(append(AgentEventsRoleSpecs(), RoleSpec{Name: RoleAdminRO, Login: true, SchemaPublicUsage: true}))
+	if events == EmptyTemplateDBName || events == withAdmin || events != emptyName(AgentEventsRoleSpecs()) {
+		t.Fatalf("events empty template must be stable and isolated: events=%q withAdmin=%q", events, withAdmin)
 	}
 }
 

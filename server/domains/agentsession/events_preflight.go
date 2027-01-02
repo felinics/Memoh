@@ -14,6 +14,7 @@ const (
 	primaryIntentsRelation       = "public.agent_session_completion_intents"
 	agentEventsTableRelation     = "public.pending_events"
 	agentEventsWorkerRole        = "role_worker"
+	agentEventsAppTenantRole     = "role_app_tenant"
 	agentEventsSystemReadRole    = "role_system_ro"
 	sqlPrivilegeSelect           = "SELECT"
 
@@ -35,6 +36,59 @@ SELECT EXISTS (
     SELECT tenant_id, event_id, occurred_at, deadline, completion_seq, listeners, created_at
     FROM public.pending_events WHERE false
 )`
+
+	preflightTenantLeastPrivilegeSQL = `
+SELECT
+    session_user::text,
+    current_user::text,
+    EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles
+        WHERE rolname IN (session_user, current_user)
+          AND (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole)
+    ),
+    EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_roles AS r ON r.oid = c.relowner
+        WHERE c.oid = pg_catalog.to_regclass($1)
+          AND (
+              r.rolname IN (session_user, current_user)
+              OR pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER')
+              OR pg_catalog.pg_has_role(session_user, r.oid, 'MEMBER')
+          )
+    ),
+    pg_catalog.has_schema_privilege(current_user, 'public', 'CREATE')
+        OR pg_catalog.has_schema_privilege(session_user, 'public', 'CREATE'),
+    pg_catalog.has_table_privilege(current_user, $1, 'TRUNCATE')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'REFERENCES')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'TRIGGER')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'MAINTAIN')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'TRUNCATE')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'REFERENCES')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'TRIGGER')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'MAINTAIN'),
+    pg_catalog.has_table_privilege(current_user, $1, 'SELECT WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'INSERT WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'UPDATE WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(current_user, $1, 'DELETE WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'SELECT WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'INSERT WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'UPDATE WITH GRANT OPTION')
+        OR pg_catalog.has_table_privilege(session_user, $1, 'DELETE WITH GRANT OPTION'),
+    EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles AS r
+        WHERE r.rolname = ANY($2::name[])
+          AND (
+              pg_catalog.pg_has_role(current_user, r.oid, 'MEMBER')
+              OR pg_catalog.pg_has_role(current_user, r.oid, 'USAGE')
+              OR pg_catalog.pg_has_role(current_user, r.oid, 'SET')
+              OR pg_catalog.pg_has_role(session_user, r.oid, 'MEMBER')
+              OR pg_catalog.pg_has_role(session_user, r.oid, 'USAGE')
+              OR pg_catalog.pg_has_role(session_user, r.oid, 'SET')
+          )
+    )`
 )
 
 var agentEventsRuntimeTablePrivileges = []string{sqlPrivilegeSelect, "INSERT", "UPDATE", "DELETE"}
@@ -90,12 +144,88 @@ func RunAgentEventMigrations(ctx context.Context, eventsMig db.MigrateConfig) er
 	if err := db.GrantGooseVersionReadOnly(ctx, eventsMig, agentEventsWorkerRole); err != nil {
 		return fmt.Errorf("migrate agent events sql: grant worker goose history read: %w", err)
 	}
+	if err := db.GrantGooseVersionReadOnly(ctx, eventsMig, agentEventsAppTenantRole); err != nil {
+		return fmt.Errorf("migrate agent events sql: grant app tenant goose history read: %w", err)
+	}
+	// Re-apply idempotent tenant DML grants so legacy 3-role event databases that
+	// provision role_app_tenant after the grant migration was already recorded
+	// recover cleanly upon re-running migrate-agent-events.
+	if err := db.GrantTablePrivilegesIfRoleExists(ctx, eventsMig, agentEventsTableRelation, agentEventsAppTenantRole, agentEventsRuntimeTablePrivileges); err != nil {
+		return fmt.Errorf("migrate agent events sql: grant app tenant pending_events DML: %w", err)
+	}
 	return nil
 }
 
 // PreflightDB verifies isolation, schema, runtime privileges, and watermarks without writes.
 func (m AgentEventsMaintenance) PreflightDB(ctx context.Context) error {
 	return m.preflightDB(ctx)
+}
+
+// PreflightTenantDB verifies dedicated event-store isolation, migrations, FORCE RLS,
+// and strict tenant-only role least privilege for split RoleBusinessAPI and
+// RoleClientConnector hosts. It fails closed if the pool points to the primary
+// database, runs with SUPERUSER/BYPASSRLS, or holds any role_system_ro grant
+// (such as role_worker).
+func (m AgentEventsMaintenance) PreflightTenantDB(ctx context.Context) error {
+	if m.primary == nil || m.events == nil {
+		return errors.New("agentsession: primary and agent events pools are both required for tenant preflight")
+	}
+	if err := db.VerifyDistinctClusters(ctx, m.primary, m.events); err != nil {
+		return fmt.Errorf("agentsession: agent events cluster isolation preflight failed: %w", err)
+	}
+	if err := verifyAgentEventsRelationIsolation(ctx, m.primary, m.events); err != nil {
+		return err
+	}
+	if err := m.events.VerifyNoSystemReadRole(ctx); err != nil {
+		return fmt.Errorf("agentsession: agent_events.db tenant role least-privilege preflight failed: %w", err)
+	}
+	if err := verifyAgentEventsTenantLeastPrivilege(ctx, m.events); err != nil {
+		return fmt.Errorf("agentsession: agent_events.db tenant role capability ceiling preflight failed: %w", err)
+	}
+	return verifyAgentEventsMigrationsAndSchema(ctx, m.events)
+}
+
+// verifyAgentEventsTenantLeastPrivilege enforces an upper bound on the tenant
+// event pool role: it must not own public.pending_events (rejects role_migrator),
+// must not hold CREATE on schema public or TRUNCATE/REFERENCES/TRIGGER on
+// public.pending_events, and must not inherit or switch into privileged roles.
+func verifyAgentEventsTenantLeastPrivilege(ctx context.Context, eventsPool *db.Pool) error {
+	var (
+		sessionUser       string
+		currentUser       string
+		hasRoleAttrs      bool
+		isTableOwner      bool
+		canCreateSchema   bool
+		hasExcessTable    bool
+		hasGrantOption    bool
+		hasPrivilegedRole bool
+	)
+	forbiddenRoles := []string{"role_migrator", "role_worker", "role_admin_ro", "role_admin_rw"}
+	if err := eventsPool.RawPool().QueryRow(ctx, preflightTenantLeastPrivilegeSQL, agentEventsTableRelation, forbiddenRoles).Scan(
+		&sessionUser, &currentUser, &hasRoleAttrs, &isTableOwner, &canCreateSchema, &hasExcessTable, &hasGrantOption, &hasPrivilegedRole,
+	); err != nil {
+		return fmt.Errorf("probe tenant role capability ceiling: %w", err)
+	}
+	switch {
+	case sessionUser != agentEventsAppTenantRole:
+		return fmt.Errorf("tenant runtime session_user must be %q, got %q", agentEventsAppTenantRole, sessionUser)
+	case currentUser != agentEventsAppTenantRole:
+		return fmt.Errorf("tenant runtime current_user must be %q, got %q", agentEventsAppTenantRole, currentUser)
+	case hasRoleAttrs:
+		return errors.New("tenant runtime role must have NOSUPERUSER, NOBYPASSRLS, NOCREATEDB, and NOCREATEROLE")
+	case isTableOwner:
+		return errors.New("tenant runtime role must not own public.pending_events (refusing migrator/owner credentials)")
+	case canCreateSchema:
+		return errors.New("tenant runtime role must not hold CREATE privilege on schema public")
+	case hasExcessTable:
+		return errors.New("tenant runtime role must not hold TRUNCATE, REFERENCES, TRIGGER, or MAINTAIN privileges on public.pending_events")
+	case hasGrantOption:
+		return errors.New("tenant runtime role must not hold WITH GRANT OPTION on public.pending_events")
+	case hasPrivilegedRole:
+		return errors.New("tenant runtime role must not hold migrator, worker, or admin role membership")
+	default:
+		return nil
+	}
 }
 
 // PreflightDisabled performs a fail-closed primary-DB check before starting an

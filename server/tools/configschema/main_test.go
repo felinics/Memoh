@@ -390,9 +390,9 @@ func TestOSSShippedYAMLConfigsValidateAgainstGeneratedSchemas(t *testing.T) {
 			yamlBody:   "env: local\nllm_requests:\n  request_timeout: 1m\n",
 		},
 		{
-			name:       "cross_process_agent_events_in_api",
+			name:       "cross_process_agent_events_migrator_in_api",
 			schemaFile: "api.schema.json",
-			yamlBody:   "env: local\nagent_events:\n  enabled: false\n",
+			yamlBody:   "env: local\nagent_events_migrator:\n  connect_timeout: 5s\n",
 		},
 		{
 			name:       "cross_process_agent_events_in_worker",

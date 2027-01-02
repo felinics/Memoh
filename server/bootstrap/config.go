@@ -84,6 +84,7 @@ type APIConfig struct {
 	Edge              httpkit.EdgeConfig        `json:"edge,omitzero" doc:"CSRF, CORS, reverse-proxy CIDR, and edge request metadata configuration"`
 	InternalRPC       rpckit.ServerConfig       `json:"internal_rpc" doc:"Optional internal ConnectRPC H2C server configuration (:19090)"`
 	DB                db.PoolConfig             `json:"db" doc:"Primary OLTP PostgreSQL tenant connection pool (role_app_tenant)"`
+	AgentEvents       AgentEventsConfig         `json:"agent_events,omitzero" doc:"Optional dedicated PostgreSQL 18 cluster configuration for dynamic AgentSession events (defaults to enabled=false; split API and client-connector processes require tenant-scoped role_app_tenant)"`
 	Redis             redis.Config              `json:"redis" doc:"Optional Redis/Valkey multiplexed client and namespace configuration (omit addrs for single-node in-memory fallback)"`
 	Events            events.Config             `json:"events,omitzero" doc:"Transactional domain event delivery, inbox schema, peer relay, and :19090 ingress allowlist settings"`
 	I18N              i18n.Config               `json:"i18n" doc:"Platform BCP 47 locale negotiation and default fallback configuration"`
@@ -168,6 +169,7 @@ func DefaultAPIConfig() APIConfig {
 		Edge:              httpkit.DefaultEdgeConfig(),
 		InternalRPC:       rpckit.DefaultServerConfig(":19090"),
 		DB:                db.DefaultPoolConfig(),
+		AgentEvents:       DefaultAgentEventsConfig(),
 		Redis:             redisCfg,
 		Events:            events.DefaultConfig(),
 		I18N:              i18n.DefaultConfig(),
@@ -339,6 +341,8 @@ func (c APIConfig) ValidateWithOptions(opts ValidateOptions) error {
 		c.InternalRPC.Validate(),
 		validateEnabledListenerAddrs(c),
 		c.DB.Validate(),
+		c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS),
+		db.ValidateDistinctPostgresDSNs(primaryDBDSNLabel, c.DB.DSN, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
 		c.Redis.ValidateOptionalEnv(isDev, strictTLS),
 		c.Events.Validate(),
 		i18nCfg.Validate(),
@@ -437,6 +441,7 @@ func (c AllInOneConfig) ToAPIConfig() APIConfig {
 		Edge:              c.Edge,
 		InternalRPC:       c.InternalRPC,
 		DB:                c.DB,
+		AgentEvents:       c.AgentEvents,
 		Redis:             c.Redis,
 		Events:            c.Events,
 		I18N:              c.I18N,
@@ -579,7 +584,6 @@ func (c AllInOneConfig) ValidateWithOptions(opts ValidateOptions) error {
 
 func validateAllInOneAgentEvents(c AllInOneConfig, isDev, strictTLS bool) []error {
 	var errs []error
-	errs = append(errs, c.AgentEvents.ValidateEnv(c.Env, isDev, strictTLS))
 	if c.AgentEvents.Enabled && !c.AgentWorker.Enabled {
 		errs = append(errs, errAgentEventsRequiresAgentWorker)
 	}
@@ -599,7 +603,7 @@ func validateAllInOneAgentEvents(c AllInOneConfig, isDev, strictTLS bool) []erro
 		label string
 		dsn   config.Secret
 	}{
-		{label: "db.dsn", dsn: c.DB.DSN},
+		{label: primaryDBDSNLabel, dsn: c.DB.DSN},
 		{label: "worker_db.dsn", dsn: c.WorkerDB.DSN},
 		{label: "agent_worker_db.dsn", dsn: c.AgentWorkerDB.DSN},
 		{label: "migrator.dsn", dsn: c.Migrator.DSN},
@@ -608,10 +612,10 @@ func validateAllInOneAgentEvents(c AllInOneConfig, isDev, strictTLS bool) []erro
 		if primary.dsn.IsEmpty() {
 			continue
 		}
-		errs = append(errs,
-			db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events.db.dsn", c.AgentEvents.DB.DSN),
-			db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN),
-		)
+		if primary.label != primaryDBDSNLabel {
+			errs = append(errs, db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events.db.dsn", c.AgentEvents.DB.DSN))
+		}
+		errs = append(errs, db.ValidateDistinctPostgresDSNs(primary.label, primary.dsn, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN))
 	}
 	errs = append(errs, db.ValidateSamePostgresDatabaseName("agent_events.db.dsn", c.AgentEvents.DB.DSN, "agent_events_migrator.dsn", c.AgentEventsMigrator.DSN))
 	return errs

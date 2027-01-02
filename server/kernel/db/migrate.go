@@ -159,6 +159,52 @@ func grantGooseVersionReadOnlyConn(ctx context.Context, conn *pgx.Conn, roleName
 	return nil
 }
 
+// GrantTablePrivilegesIfRoleExists idempotently grants the specified privileges
+// on qualifiedTable to roleName when both the table and role exist. Used by
+// migration runners so legacy databases that create a new least-privilege role
+// after a grant migration was already recorded can recover by re-running migrate.
+func GrantTablePrivilegesIfRoleExists(ctx context.Context, cfg MigrateConfig, qualifiedTable, roleName string, privileges []string) error {
+	trimmedTable := strings.TrimSpace(qualifiedTable)
+	trimmedRole := strings.TrimSpace(roleName)
+	if trimmedTable == "" || trimmedRole == "" || len(privileges) == 0 {
+		return errors.New("db: table, role name, and privileges are required")
+	}
+	schema, table, ok := strings.Cut(trimmedTable, ".")
+	if !ok || schema == "" || table == "" {
+		return fmt.Errorf("db: table %q must be schema-qualified", trimmedTable)
+	}
+	for _, priv := range privileges {
+		switch priv {
+		case "SELECT", "INSERT", "UPDATE", "DELETE":
+		default:
+			return fmt.Errorf("db: unsupported table privilege %q", priv)
+		}
+	}
+	conn, err := connectMigratePreflight(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("db: connect migrator for table grant: %w", err)
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+
+	var canGrant bool
+	if err := conn.QueryRow(ctx, `
+		SELECT pg_catalog.to_regclass($1) IS NOT NULL
+		   AND EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $2)
+	`, trimmedTable, trimmedRole).Scan(&canGrant); err != nil {
+		return fmt.Errorf("db: probe table %q and role %q: %w", trimmedTable, trimmedRole, err)
+	}
+	if !canGrant {
+		return nil
+	}
+	grantSQL := "GRANT " + strings.Join(privileges, ", ") +
+		" ON " + pgx.Identifier{schema, table}.Sanitize() +
+		" TO " + pgx.Identifier{trimmedRole}.Sanitize()
+	if _, err := conn.Exec(ctx, grantSQL); err != nil {
+		return fmt.Errorf("db: grant %s on %s to %q: %w", strings.Join(privileges, ","), trimmedTable, trimmedRole, err)
+	}
+	return nil
+}
+
 // Validate enforces required migration DSN and positive DDL timeout bounds.
 func (c MigrateConfig) Validate() error {
 	var errs []error

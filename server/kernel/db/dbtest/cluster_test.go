@@ -367,8 +367,8 @@ func TestWithinGlobalReadEnforcesStatementTimeoutOnPostgres18(t *testing.T) {
 
 func TestAgentEventsRoleSpecsAndCustomDSNEnvGuards(t *testing.T) {
 	specs := dbtest.AgentEventsRoleSpecs()
-	if len(specs) != 3 {
-		t.Fatalf("AgentEventsRoleSpecs() len = %d, want 3", len(specs))
+	if len(specs) != 4 {
+		t.Fatalf("AgentEventsRoleSpecs() len = %d, want 4", len(specs))
 	}
 	byName := make(map[string]dbtest.RoleSpec, len(specs))
 	for _, spec := range specs {
@@ -384,6 +384,7 @@ func TestAgentEventsRoleSpecsAndCustomDSNEnvGuards(t *testing.T) {
 		{name: dbtest.RoleMigrator, login: true, ddl: true},
 		{name: dbtest.RoleWorker, login: true, usage: true},
 		{name: dbtest.RoleSystemRO, usage: true},
+		{name: dbtest.RoleAppTenant, login: true, usage: true},
 	} {
 		spec, ok := byName[want.name]
 		if !ok || spec.Login != want.login || spec.DatabaseCreate != want.ddl ||
@@ -454,8 +455,8 @@ func TestOpenAgentEventsClusterEnforcesThreeRoleTopology(t *testing.T) {
 		RoleSpecs: dbtest.AgentEventsRoleSpecs(),
 	})
 	eventsDB := cluster.NewEmptyDatabase(t)
-	if eventsDB.App != "" || eventsDB.AdminRO != "" || eventsDB.AdminRW != "" {
-		t.Fatal("events TestDatabase must leave application and admin role DSNs empty")
+	if eventsDB.App == "" || eventsDB.AdminRO != "" || eventsDB.AdminRW != "" {
+		t.Fatal("events TestDatabase must expose role_app_tenant and leave admin role DSNs empty")
 	}
 	worker := eventsDB.OpenRolePool(t, dbtest.RoleWorker, 0)
 	var canSet, inherits, login, superuser, bypassRLS bool
@@ -475,4 +476,6 @@ func TestOpenAgentEventsClusterEnforcesThreeRoleTopology(t *testing.T) {
 	}
 	migrator := eventsDB.OpenRolePool(t, dbtest.RoleMigrator, 1)
 	dbtest.AssertSQLState(t, migrator.VerifySystemReadRole(t.Context()), pgerrcode.InsufficientPrivilege)
+	appTenant := eventsDB.OpenRolePool(t, dbtest.RoleAppTenant, 1)
+	dbtest.AssertSQLState(t, appTenant.VerifySystemReadRole(t.Context()), pgerrcode.InsufficientPrivilege)
 }

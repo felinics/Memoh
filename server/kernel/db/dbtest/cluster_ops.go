@@ -587,12 +587,17 @@ func grantDatabaseCreateRoles(
 	specs []RoleSpec,
 ) error {
 	for _, spec := range specs {
-		if !spec.DatabaseCreate {
-			continue
+		if spec.Login {
+			connectSQL := fmt.Sprintf("GRANT CONNECT ON DATABASE %s TO %s", pgx.Identifier{dbName}.Sanitize(), pgx.Identifier{spec.Name}.Sanitize())
+			if _, err := exec.Exec(ctx, connectSQL); err != nil {
+				return fmt.Errorf("grant connect on %q to %s: %w", dbName, spec.Name, err)
+			}
 		}
-		grantSQL := fmt.Sprintf("GRANT CREATE ON DATABASE %s TO %s", pgx.Identifier{dbName}.Sanitize(), pgx.Identifier{spec.Name}.Sanitize())
-		if _, err := exec.Exec(ctx, grantSQL); err != nil {
-			return fmt.Errorf("grant create on %q to %s: %w", dbName, spec.Name, err)
+		if spec.DatabaseCreate {
+			grantSQL := fmt.Sprintf("GRANT CREATE ON DATABASE %s TO %s", pgx.Identifier{dbName}.Sanitize(), pgx.Identifier{spec.Name}.Sanitize())
+			if _, err := exec.Exec(ctx, grantSQL); err != nil {
+				return fmt.Errorf("grant create on %q to %s: %w", dbName, spec.Name, err)
+			}
 		}
 	}
 	return nil

@@ -87,17 +87,12 @@ func TestWorkerEventPreflightBudget(t *testing.T) {
 func TestManagedWaitPoolByHostRole(t *testing.T) {
 	t.Parallel()
 	deps := InfraDeps{Pool: new(db.Pool), AgentEventsPool: new(db.Pool), AcceptNewDynamicWaits: new(false)}
-	combined := agentsession.Dependencies{Role: app.RoleCombined}
-	deps.bindOperatorDatabases(&combined)
-	if combined.Pool != deps.Pool || combined.AgentEventsPool != deps.AgentEventsPool ||
-		combined.AcceptNewDynamicWaits != deps.AcceptNewDynamicWaits || combined.Worker {
-		t.Fatal("the combined operator must keep draining events without becoming a worker")
-	}
-	for _, role := range []app.Role{app.RoleBusinessAPI, app.RoleClientConnector} {
+	for _, role := range []app.Role{app.RoleCombined, app.RoleBusinessAPI, app.RoleClientConnector} {
 		got := agentsession.Dependencies{Role: role}
 		deps.bindOperatorDatabases(&got)
-		if got.Pool != deps.Pool || got.AgentEventsPool != nil || got.AcceptNewDynamicWaits != nil {
-			t.Errorf("role %v must use only the tenant database", role)
+		if got.Pool != deps.Pool || got.AgentEventsPool != deps.AgentEventsPool ||
+			got.AcceptNewDynamicWaits != deps.AcceptNewDynamicWaits || got.Worker {
+			t.Errorf("role %v must bind operator databases and drain flag without becoming a worker", role)
 		}
 	}
 }

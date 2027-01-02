@@ -545,6 +545,56 @@ func (p *Pool) VerifySystemReadContract(ctx context.Context, sql string, args ..
 	})
 }
 
+// VerifyNoSystemReadRole rejects superuser/BYPASSRLS roles as well as any role
+// holding MEMBER, USAGE, or SET privilege on role_system_ro. Tenant-scoped API
+// and client-connector processes use this guard on dedicated event pools so
+// cross-tenant worker credentials cannot be misconfigured on customer-facing
+// hosts.
+func (p *Pool) VerifyNoSystemReadRole(ctx context.Context) error {
+	if p == nil || p.pool == nil {
+		return errors.New("db: cannot verify tenant-only role on nil pool")
+	}
+	if err := p.VerifyTenantPoolEnforcesRLS(ctx); err != nil {
+		return err
+	}
+	var (
+		sessionDiffers bool
+		hasSystemRole  bool
+		sessionBypass  bool
+	)
+	if err := p.pool.QueryRow(ctx, `
+SELECT
+    session_user <> current_user,
+    COALESCE((
+        SELECT pg_catalog.pg_has_role(current_user, oid, 'MEMBER')
+            OR pg_catalog.pg_has_role(current_user, oid, 'USAGE')
+            OR pg_catalog.pg_has_role(current_user, oid, 'SET')
+            OR pg_catalog.pg_has_role(session_user, oid, 'MEMBER')
+            OR pg_catalog.pg_has_role(session_user, oid, 'USAGE')
+            OR pg_catalog.pg_has_role(session_user, oid, 'SET')
+        FROM pg_catalog.pg_roles
+        WHERE rolname = $1
+    ), false),
+    EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_roles
+        WHERE rolname = session_user
+          AND (rolsuper OR rolbypassrls)
+    )`, systemReadRoleName).Scan(&sessionDiffers, &hasSystemRole, &sessionBypass); err != nil {
+		return fmt.Errorf("db: check %s absence: %w", systemReadRoleName, err)
+	}
+	if sessionBypass {
+		return fmt.Errorf("%w: session_user holds SUPERUSER or BYPASSRLS", ErrRLSBypassRole)
+	}
+	if sessionDiffers {
+		return errors.New("db: tenant runtime connection session_user must equal current_user")
+	}
+	if hasSystemRole {
+		return fmt.Errorf("db: tenant runtime role must not hold %s membership, USAGE, or SET privilege", systemReadRoleName)
+	}
+	return nil
+}
+
 func isInsufficientPrivilege(err error) bool {
 	pgErr, ok := errors.AsType[*pgconn.PgError](err)
 	return ok && pgErr.Code == pgerrcode.InsufficientPrivilege
